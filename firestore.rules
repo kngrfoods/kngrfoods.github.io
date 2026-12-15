@@ -1,0 +1,71 @@
+rules_version = '2';
+
+// KNGR Foods — Firestore security rules (Part 0)
+// Ee text motham Firebase console → Firestore Database → Rules tab lo paste chesi "Publish" cheyandi.
+// Owner number marchali ante kinda isOwner() lo + js/firebase.js lo rendu chotla marchali.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function myPhone() {
+      return request.auth.token.phone_number;
+    }
+
+    function isOwner() {
+      return signedIn() && myPhone() in ['+917735436363'];
+    }
+
+    function staffPath() {
+      return /databases/$(database)/documents/staff/$(myPhone());
+    }
+
+    function isStaff(role) {
+      return signedIn()
+        && myPhone() != null
+        && exists(staffPath())
+        && get(staffPath()).data.active == true
+        && get(staffPath()).data.role == role;
+    }
+
+    function isAdmin() {
+      return isOwner() || isStaff('admin');
+    }
+
+    function isTeam() {
+      return isAdmin() || isStaff('team');
+    }
+
+    // ---------- Staff (admin / team / delivery / restaurant) ----------
+    // Document ID = +91 phone number
+    match /staff/{phone} {
+      allow read: if isAdmin() || (signedIn() && myPhone() == phone);
+      // Owner evarinaina add/marchagaladu. Admin -> admin role kaani vaallani maatrame.
+      allow create, update: if isOwner()
+        || (isAdmin()
+            && request.resource.data.role in ['team', 'delivery', 'restaurant']
+            && (resource == null || resource.data.role != 'admin'));
+      allow delete: if isOwner() || (isAdmin() && resource.data.role != 'admin');
+    }
+
+    // ---------- Customers ----------
+    match /users/{uid} {
+      allow read: if (signedIn() && request.auth.uid == uid) || isTeam();
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.phone == myPhone();
+      allow delete: if isAdmin();
+    }
+
+    // ---------- App settings (delivery charge, timings...) ----------
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Migatha anni: default ga block (Part 1, 2 lo kotha rules add chestham)
+  }
+}
