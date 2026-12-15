@@ -69,6 +69,14 @@ Kashinagar local restaurants nunchi food delivery app.
 4. Order flow: New → (restaurant ki call) **✓ 15 min** → **Cooking** → **Food ready** → delivery person select → **Picked up** → **Delivered · cash collected**.
 5. Delivery boy: Admin → Team tab lo role **Delivery** tho add → vaallu `team.html` lo login → thanaki assign chesina orders maatrame kanipisthayi.
 
+## Update — Okke link login (customer password + staff OTP)
+
+1. Ee zip lo anni files upload → Commit.
+2. Firebase → Authentication → Sign-in method → **Add new provider → Email/Password → Enable** (first toggle maatrame) → Save.
+3. Kotha `firestore.rules` paste → **Publish**.
+4. `kngrfoods.github.io` → **New account** (peru, mobile, password, confirm) → home.
+5. Staff: same page kinda **Admin / Team / Restaurant** → OTP → vaalla panel ki automatic ga velthundhi.
+
 ## Files (evi emi chesthayi)
 
 | File | Pani |

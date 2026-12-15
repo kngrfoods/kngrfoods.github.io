@@ -9,6 +9,7 @@ const root = document.getElementById("app");
 startApp({
   root,
   allowed: ["restaurant", "owner", "admin"],
+  panel: "restaurant",
   title: "Restaurant login",
   subtitle: "KNGR Foods partner restaurants kosam. Registered number tho login avvandi.",
   onReady: (me) => {

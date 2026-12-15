@@ -35,6 +35,7 @@ let seenNew = new Set();
 startApp({
   root,
   allowed: ["owner", "admin", "team", "delivery"],
+  panel: "team",
   title: "Team login",
   subtitle: "KNGR Foods team & delivery panel. Mee registered number tho login avvandi.",
   onReady: (who) => {

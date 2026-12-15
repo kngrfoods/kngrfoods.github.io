@@ -18,6 +18,7 @@ let unsubStaff = null;
 startApp({
   root,
   allowed: ["owner", "admin"],
+  panel: "admin",
   title: "Admin login",
   subtitle: "KNGR Foods admin panel. Owner / Admin number tho login avvandi.",
   onReady: (who) => {

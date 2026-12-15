@@ -283,3 +283,15 @@ textarea.input { resize: vertical; font: inherit; font-size: 16px; }
 .o-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .o-step { margin: 0; font-size: 13px; color: var(--muted); font-weight: 600; }
 select.input { appearance: auto; }
+
+/* ---------- Unified login ---------- */
+.seg2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 14px; background: var(--bg); margin: 14px 0 6px; }
+.seg2 button { min-height: 42px; border: 0; border-radius: 11px; background: transparent; font: inherit; font-size: 14px; font-weight: 700; color: var(--muted); cursor: pointer; transition: background-color .2s ease, color .2s ease; }
+.seg2 button[aria-selected="true"] { background: #fff; color: var(--ink); box-shadow: var(--shadow); }
+.pw-row { position: relative; }
+.pw-row .input { padding-right: 70px; }
+.pw-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); min-height: 38px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; font: inherit; font-size: 13px; font-weight: 700; color: var(--brand); cursor: pointer; }
+.divider { display: flex; align-items: center; gap: 10px; margin: 18px 0 12px; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; }
+.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.staff-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.staff-btns .btn { padding: 0 6px; font-size: 13px; }

@@ -7,7 +7,7 @@ import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/
 import {
   collection, collectionGroup, doc, getDoc, setDoc, addDoc, updateDoc, onSnapshot, query, where, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { renderLogin } from "./auth.js";
+import { renderLogin, phoneOf } from "./auth.js";
 import { esc, toast, to12h, isOpenNow, rupees, formatPhone, loadingHTML } from "./ui.js";
 import { DEFAULT_SETTINGS } from "./admin-settings.js";
 
@@ -94,6 +94,12 @@ onSnapshot(collectionGroup(db, "menu"), (snap) => {
 }, (ex) => toast("Menu load avvaledhu: " + (ex.code || ex.message), "bad"));
 
 onAuthStateChanged(auth, async (user) => {
+  // Main link nunchi staff login ayithe → vaalla panel ki
+  if (user) {
+    let go = null;
+    try { go = sessionStorage.getItem("kngr_go"); sessionStorage.removeItem("kngr_go"); } catch (_) { /* ignore */ }
+    if (go) { location.href = go; return; }
+  }
   S.user = user;
   S.profile = null;
   if (unsubOrders) { unsubOrders(); unsubOrders = null; }
@@ -103,6 +109,12 @@ onAuthStateChanged(auth, async (user) => {
       const p = await getDoc(doc(db, "users", user.uid));
       S.profile = p.exists() ? p.data() : null;
     } catch (_) { /* ignore */ }
+    if (!S.profile || !S.profile.name) {
+      // Kotha account: profile save avvadaniki konchem time padutundhi
+      await new Promise((r) => setTimeout(r, 900));
+      try { const p2 = await getDoc(doc(db, "users", user.uid)); if (p2.exists()) S.profile = p2.data(); } catch (_) { /* ignore */ }
+      if (!S.profile?.name && user.displayName) S.profile = { ...(S.profile || {}), name: user.displayName };
+    }
     if (pendingDetails) { S.profile = { ...(S.profile || {}), ...pendingDetails }; pendingDetails = null; }
     unsubOrders = onSnapshot(query(collection(db, "orders"), where("uid", "==", user.uid)), (snap) => {
       S.orders = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
@@ -110,8 +122,10 @@ onAuthStateChanged(auth, async (user) => {
       refresh();
     }, (ex) => console.warn("orders:", ex.code));
     const r = route();
+    authReady = true;
     if (r.name === "login") { location.hash = r.arg ? "#/" + decodeURIComponent(r.arg) : "#/"; return; }
   }
+  authReady = true;
   render();
 });
 
@@ -125,11 +139,16 @@ function route() {
 window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
 
 let lastRoute = "";
+let authReady = false;
+function guestOK() { try { return sessionStorage.getItem("kngr_guest") === "1"; } catch (_) { return false; } }
+
 function render() {
   const r = route();
   if (unsubTrack && r.name !== "order") { unsubTrack(); unsubTrack = null; }
   lastRoute = r.name + "/" + r.arg;
+  if (!authReady) { root.innerHTML = loadingHTML(); return; }
   if (r.name === "login") return renderLoginRoute(r.arg);
+  if (!S.user && !guestOK()) return renderWelcomeLogin();
   shell();
   const screen = document.getElementById("screen");
   if (r.name === "r") renderRestaurant(screen, r.arg);
@@ -145,7 +164,7 @@ function render() {
 // Data marinappudu: current screen ni malli chupistham (cart form lo type chesindhi poakunda)
 function refresh() {
   const r = route();
-  if (r.name === "login") return;
+  if (r.name === "login" || !authReady || (!S.user && !guestOK())) return;
   if (!document.getElementById("screen")) return render();
   if (r.name === "cart") { paintCartLines(); paintBill(); paintCartBar(); return; }
   if (r.name === "profile" || r.name === "order") { paintCartBar(); return; }
@@ -538,7 +557,7 @@ function bindCheckout() {
     if (!S.user) {
       pendingDetails = { name, address, landmark };
       S.profile = { ...(S.profile || {}), ...pendingDetails };
-      toast("Order pettadaniki mobile number tho login avvandi");
+      toast("Order pettadaniki login avvandi");
       location.hash = "#/login/cart";
       return;
     }
@@ -549,7 +568,7 @@ function bindCheckout() {
     try {
       const b = bill();
       const r = S.restaurants.find((x) => x.id === cart.rid);
-      const phone = S.user.phoneNumber;
+      const phone = phoneOf(S.user);
       await setDoc(doc(db, "users", S.user.uid), { name, phone, address, landmark, updatedAt: serverTimestamp() }, { merge: true });
       S.profile = { ...(S.profile || {}), name, phone, address, landmark };
       const ref = await addDoc(collection(db, "orders"), {
@@ -733,7 +752,7 @@ function renderProfile(el) {
     <section class="card card-dark rise">
       <p class="muted" style="margin:0">Namaskaram 👋</p>
       <h2 class="h1" style="margin:4px 0">${esc(p.name || "Friend")}</h2>
-      <p class="muted" style="margin:0">${esc(formatPhone(S.user.phoneNumber))}</p>
+      <p class="muted" style="margin:0">${esc(formatPhone(phoneOf(S.user)))}</p>
     </section>
     <form id="pf" class="card stack rise d1" novalidate>
       <h2 class="h3">Saved details</h2>
@@ -753,7 +772,7 @@ function renderProfile(el) {
     e.preventDefault();
     const name = document.getElementById("pf-name").value.trim();
     if (name.length < 2) return toast("Peru type cheyandi", "bad");
-    const data = { name, phone: S.user.phoneNumber, address: document.getElementById("pf-addr").value.trim(), landmark: document.getElementById("pf-land").value.trim(), updatedAt: serverTimestamp() };
+    const data = { name, phone: phoneOf(S.user), address: document.getElementById("pf-addr").value.trim(), landmark: document.getElementById("pf-land").value.trim(), updatedAt: serverTimestamp() };
     try {
       await setDoc(doc(db, "users", S.user.uid), data, { merge: true });
       S.profile = { ...p, ...data };
@@ -768,9 +787,18 @@ function renderProfile(el) {
 // ---------------------------------------------------------------------
 // LOGIN (order pettetappudu)
 // ---------------------------------------------------------------------
+function renderWelcomeLogin() {
+  renderLogin(root, { mode: "all" });
+  const card = root.querySelector("#lg-cust");
+  if (card) card.insertAdjacentHTML("beforeend",
+    `<button id="guest" class="btn btn-ghost btn-block btn-sm" type="button" style="margin-top:4px">Login lekunda menu chudandi →</button>`);
+  const g = document.getElementById("guest");
+  if (g) g.addEventListener("click", () => { try { sessionStorage.setItem("kngr_guest", "1"); } catch (_) { /* ignore */ } render(); });
+}
+
 function renderLoginRoute(next) {
   if (S.user) { location.hash = "#/" + decodeURIComponent(next || ""); return; }
-  renderLogin(root, { title: "Login to order", subtitle: "Mee mobile number ki OTP vasthundhi. Order status kooda ee number ki link avuthundhi." });
+  renderLogin(root, { mode: "customer", title: "Login to order", subtitle: "Order pettadaniki login avvandi leka kotha account create cheyandi." });
   const card = root.querySelector(".login-card");
   if (card) card.insertAdjacentHTML("afterbegin", `<a class="btn btn-ghost btn-sm" href="#/${esc(decodeURIComponent(next || ""))}" style="margin-bottom:10px">← Back</a>`);
 }
