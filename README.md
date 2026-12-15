@@ -61,6 +61,14 @@ Kashinagar local restaurants nunchi food delivery app.
 | My orders | `kngrfoods.github.io/#/orders` |
 | Profile | `kngrfoods.github.io/#/profile` |
 
+## Part 3 — Team & Delivery panel
+
+1. Ee zip lo **anni files** unnayi → anni upload → Commit (patha files replace avuthayi).
+2. Kotha `firestore.rules` ni Firebase → Firestore → Rules lo paste → **Publish**.
+3. Team: `kngrfoods.github.io/team.html` → **Sound ON** button nokkandi (kotha order vasthe sound).
+4. Order flow: New → (restaurant ki call) **✓ 15 min** → **Cooking** → **Food ready** → delivery person select → **Picked up** → **Delivered · cash collected**.
+5. Delivery boy: Admin → Team tab lo role **Delivery** tho add → vaallu `team.html` lo login → thanaki assign chesina orders maatrame kanipisthayi.
+
 ## Files (evi emi chesthayi)
 
 | File | Pani |
@@ -69,7 +77,7 @@ Kashinagar local restaurants nunchi food delivery app.
 | `admin.html` + `admin.js` | Admin panel (tabs, dashboard, team) |
 | `admin-restaurants.js` | Admin: restaurants & menu |
 | `admin-settings.js` | Admin: delivery charge, COD limit, app ON/OFF |
-| `team.html` + `team.js` | Team & Delivery panel |
+| `team.html` + `team.js` | Team & Delivery panel (live orders, sound alert, status, delivery, COD cash) |
 | `restaurant.html` + `restaurant.js` | Restaurant panel |
 | `firebase.js` | Firebase connection + Owner number |
 | `auth.js` | Phone OTP login + role check |

@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// KNGR Foods — Firestore security rules (Part 0 + 1 + 2)
+// KNGR Foods — Firestore security rules (Part 0 + 1 + 2 + 3)
 // Ee text motham Firebase console → Firestore Database → Rules tab lo paste chesi "Publish" cheyandi.
 // Owner number marchali ante kinda isOwner() lo + js/firebase.js lo rendu chotla marchali.
 
@@ -42,7 +42,8 @@ service cloud.firestore {
     // ---------- Staff (admin / team / delivery / restaurant) ----------
     // Document ID = +91 phone number
     match /staff/{phone} {
-      allow read: if isAdmin() || (signedIn() && myPhone() == phone);
+      // Team delivery assign cheyadaniki list chudagalaru
+      allow read: if isTeam() || (signedIn() && myPhone() == phone);
       // Owner evarinaina add/marchagaladu. Admin -> admin role kaani vaallani maatrame.
       allow create, update: if isOwner()
         || (isAdmin()
@@ -93,7 +94,9 @@ service cloud.firestore {
     // ---------- Orders (Part 2) ----------
     match /orders/{orderId} {
       // Customer thana orders maatrame; team andari orders chudochu
-      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isTeam());
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid
+        || isTeam()
+        || (isStaff('delivery') && resource.data.assignedTo == myPhone()));
 
       // Customer kotha order (Phase 1: COD maatrame)
       allow create: if signedIn()
@@ -108,8 +111,14 @@ service cloud.firestore {
         && request.resource.data.total > 0
         && exists(/databases/$(database)/documents/restaurants/$(request.resource.data.restaurantId));
 
-      // Team status marchagaladu; customer "placed" lo unnappude cancel cheyochu
+      // Team status marchagaladu; delivery person thana order ni Picked/Delivered maatrame;
+      // customer "placed" lo unnappude cancel cheyochu
       allow update: if isTeam()
+        || (isStaff('delivery')
+            && resource.data.assignedTo == myPhone()
+            && request.resource.data.status in ['picked_up', 'delivered']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+                 ['status', 'statusBy', 'updatedAt', 'pickedAt', 'deliveredAt', 'deliveredBy', 'paymentStatus', 'codCollected']))
         || (signedIn()
             && resource.data.uid == request.auth.uid
             && resource.data.status == 'placed'

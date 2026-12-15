@@ -652,6 +652,8 @@ function paintTrack(box, o) {
       ${bad ? "" : `<p class="muted" style="margin:0"><span class="live-dot"></span>&nbsp; Live · #${esc(o.orderNo || "")}</p>`}
       <h2 class="h1" style="margin:6px 0 2px">${esc(st.title)}</h2>
       <p class="muted" style="margin:0">${esc(st.sub)}</p>
+      ${o.prepMins && ["accepted", "cooking"].includes(o.status) ? `<p class="muted" style="margin:6px 0 0">⏱ Approx ${Number(o.prepMins)} min lo food ready</p>` : ""}
+      ${o.rejectReason || o.cancelReason ? `<p class="muted" style="margin:6px 0 0">Reason: ${esc(o.rejectReason || o.cancelReason)}</p>` : ""}
       ${bad ? "" : progressHTML(o.status, true)}
     </section>
 
@@ -661,6 +663,12 @@ function paintTrack(box, o) {
       <div class="bill-row"><span>Delivery charge</span><span>${o.deliveryCharge ? rupees(o.deliveryCharge) : "FREE"}</span></div>
       <div class="bill-row total"><span>${o.paymentMethod === "cod" ? "Cash on delivery" : "Paid"}</span><span>${rupees(o.total)}</span></div>
     </section>
+
+    ${o.assignedName && ["ready", "picked_up"].includes(o.status) ? `
+    <section class="card rise d1 row" style="justify-content:space-between;gap:10px">
+      <div><div class="muted" style="margin:0;font-size:13px">Delivery partner</div><div class="h3" style="margin:0">🛵 ${esc(o.assignedName)}</div></div>
+      ${o.assignedTo ? `<a class="btn btn-ghost btn-sm" href="tel:${esc(o.assignedTo)}">${icon("phone")} Call</a>` : ""}
+    </section>` : ""}
 
     <section class="card rise d2">
       <div class="h3">Delivery to</div>

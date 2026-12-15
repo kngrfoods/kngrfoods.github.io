@@ -84,7 +84,7 @@ function dashboardHTML() {
   <h2 class="h3" style="margin:18px 0 8px">Ivvalti orders (live)</h2>
   <div class="list rise d4">${todayOrders.length ? todayOrders.slice(0, 15).map(orderRowHTML).join("") :
     '<div class="soon">Ivvala inka orders raaledhu. Customer app lo test order pettandi.</div>'}</div>
-  <p class="muted" style="margin:10px 0 0">Orders status marchadam (Accept, Cooking, Delivered) Team panel lo Part 3 lo vasthundhi.</p>`;
+  <p class="muted" style="margin:10px 0 0">Orders Accept / Cooking / Delivered cheyadaniki <a href="team.html">Team panel</a> open cheyandi.</p>`;
 }
 
 // ---------- Ivvalti orders ----------
