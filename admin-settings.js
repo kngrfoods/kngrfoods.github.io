@@ -1,78 +1,150 @@
-// KNGR Foods — Admin: App settings (Part 1)
-// Delivery charge, minimum order, COD limit, orders on/off, support phone.
+// KNGR Foods — Admin: App settings (Part 1 + R3)
+// Orders ON/OFF, min order, free delivery, COD switch + limit, packing, GST,
+// delivery time slots (Lunch / Dinner), support phone.
 // Firestore lo "settings/app" document lo save avuthundhi. Customer app idhe chaduvuthundhi.
 
 import { db } from "./firebase.js";
 import { doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { esc, toast, isValidIndianMobile } from "./ui.js";
+import { esc, toast, isValidIndianMobile, DEFAULT_SLOTS, SLOT_KEYS, minutesOf } from "./ui.js";
 
 export const DEFAULT_SETTINGS = {
   acceptingOrders: true,
-  deliveryCharge: 25,
+  deliveryCharge: 20,     // area select cheyakapothe (backup)
   minOrder: 100,
   freeDeliveryAbove: 0,   // 0 = free delivery offer ledhu
+  codEnabled: true,
   codLimit: 500,
+  packingCharge: 0,
+  taxPercent: 0,
+  slotsEnabled: true,
+  advanceOrders: true,    // tomorrow / mundhuga order
+  slots: DEFAULT_SLOTS,
   supportPhone: "",
   closedMessage: "Ippudu orders teesukovatledhu. Konchem sepu tarvatha try cheyandi."
 };
 
+// Firestore data + defaults (slots lopala kuda)
+export function mergeSettings(data) {
+  const s = { ...DEFAULT_SETTINGS, ...(data || {}) };
+  const slots = {};
+  SLOT_KEYS.forEach((k) => { slots[k] = { ...DEFAULT_SLOTS[k], ...((data && data.slots && data.slots[k]) || {}) }; });
+  s.slots = slots;
+  return s;
+}
+
 export async function renderSettings(view) {
   view.innerHTML = `<div class="card"><div class="skeleton" style="height:220px"></div></div>`;
-  let s = { ...DEFAULT_SETTINGS };
+  let s = mergeSettings();
   try {
     const snap = await getDoc(doc(db, "settings", "app"));
-    if (snap.exists()) s = { ...s, ...snap.data() };
+    if (snap.exists()) s = mergeSettings(snap.data());
   } catch (ex) {
     toast("Settings load avvaledhu: " + (ex.code || ex.message), "bad");
   }
 
+  const num = (id, label, v, min, max) => `
+    <div class="stack"><label class="label" for="${id}">${label}</label>
+      <input id="${id}" class="input" type="number" inputmode="numeric" min="${min}" max="${max}" value="${Number(v)}"></div>`;
+
+  const slotBox = (k) => {
+    const sl = s.slots[k];
+    return `
+    <fieldset class="slot-box">
+      <legend><label class="check" style="margin:0"><input id="sl-${k}-on" type="checkbox" ${sl.on ? "checked" : ""}> <b>${esc(sl.label)}</b> slot ON</label></legend>
+      <label class="label" for="sl-${k}-label">Peru</label>
+      <input id="sl-${k}-label" class="input" maxlength="20" value="${esc(sl.label)}">
+      <div class="row-2">
+        <div class="stack"><label class="label" for="sl-${k}-of">Orders start</label><input id="sl-${k}-of" class="input" type="time" value="${esc(sl.orderFrom)}"></div>
+        <div class="stack"><label class="label" for="sl-${k}-ot">Last order</label><input id="sl-${k}-ot" class="input" type="time" value="${esc(sl.orderTo)}"></div>
+      </div>
+      <div class="row-2">
+        <div class="stack"><label class="label" for="sl-${k}-df">Delivery from</label><input id="sl-${k}-df" class="input" type="time" value="${esc(sl.delFrom)}"></div>
+        <div class="stack"><label class="label" for="sl-${k}-dt">Delivery to</label><input id="sl-${k}-dt" class="input" type="time" value="${esc(sl.delTo)}"></div>
+      </div>
+      ${num(`sl-${k}-max`, "Max orders (0 = limit ledhu)", sl.max, 0, 500)}
+    </fieldset>`;
+  };
+
   view.innerHTML = `
-  <form id="s-form" class="card stack rise" style="max-width:560px" novalidate>
-    <h2 class="h3">App settings</h2>
-    <p class="muted" style="margin:0">Ivi customers ki vente apply avuthayi.</p>
+  <form id="s-form" class="grid rise" style="align-items:start" novalidate>
+    <div class="card stack">
+      <h2 class="h3">Orders &amp; bill</h2>
+      <label class="check"><input id="s-accept" type="checkbox" ${s.acceptingOrders ? "checked" : ""}> Orders teesukuntunnam (app ON)</label>
+      <label class="label" for="s-closed">App OFF unnappudu customers ki message</label>
+      <input id="s-closed" class="input" maxlength="120" value="${esc(s.closedMessage)}">
+      <div class="row-2">
+        ${num("s-min", "Minimum order (₹)", s.minOrder, 0, 2000)}
+        ${num("s-free", "Free delivery above (₹, 0 = ledhu)", s.freeDeliveryAbove, 0, 5000)}
+      </div>
+      <div class="row-2">
+        ${num("s-pack", "Packing charge per order (₹)", s.packingCharge, 0, 100)}
+        ${num("s-tax", "GST / tax % (0 = ledhu)", s.taxPercent, 0, 28)}
+      </div>
+      ${num("s-dc", "Backup delivery charge (₹) — area dorakakapothe", s.deliveryCharge, 0, 200)}
+      <p class="muted" style="margin:0">Area-wise delivery charges: <b>Home &amp; App</b> tab lo.</p>
 
-    <label class="check"><input id="s-accept" type="checkbox" ${s.acceptingOrders ? "checked" : ""}> Orders teesukuntunnam (app ON)</label>
-    <label class="label" for="s-closed">App OFF unnappudu customers ki message</label>
-    <input id="s-closed" class="input" maxlength="120" value="${esc(s.closedMessage)}">
+      <h2 class="h3" style="margin-top:8px">Payment</h2>
+      <label class="check"><input id="s-coden" type="checkbox" ${s.codEnabled ? "checked" : ""}> Cash on delivery (COD) ON</label>
+      ${num("s-cod", "COD limit (₹) — inthakante ekkuva bill ki COD raadhu (0 = limit ledhu)", s.codLimit, 0, 10000)}
+      <p class="muted" style="margin:0">Online payment (Cashfree) R8 lo vasthundhi. Appati varaku COD OFF chesthe orders raavu.</p>
 
-    <div class="row-2">
-      <div class="stack"><label class="label" for="s-dc">Delivery charge (₹)</label>
-        <input id="s-dc" class="input" type="number" inputmode="numeric" min="0" max="200" value="${Number(s.deliveryCharge)}"></div>
-      <div class="stack"><label class="label" for="s-min">Minimum order (₹)</label>
-        <input id="s-min" class="input" type="number" inputmode="numeric" min="0" max="2000" value="${Number(s.minOrder)}"></div>
+      <label class="label" for="s-phone">Customer support phone</label>
+      <div class="phone-row"><span class="phone-cc">+91</span>
+        <input id="s-phone" class="input" type="tel" inputmode="numeric" maxlength="10" value="${esc((s.supportPhone || "").replace(/^\+91/, ""))}" placeholder="10-digit number"></div>
     </div>
-    <div class="row-2">
-      <div class="stack"><label class="label" for="s-free">Free delivery above (₹)</label>
-        <input id="s-free" class="input" type="number" inputmode="numeric" min="0" max="5000" value="${Number(s.freeDeliveryAbove)}"></div>
-      <div class="stack"><label class="label" for="s-cod">COD limit (₹)</label>
-        <input id="s-cod" class="input" type="number" inputmode="numeric" min="0" max="10000" value="${Number(s.codLimit)}"></div>
-    </div>
-    <p class="muted" style="margin:0">Free delivery offer vaddu ante 0 pettandi.</p>
-    <label class="label" for="s-phone">Customer support phone</label>
-    <div class="phone-row"><span class="phone-cc">+91</span>
-      <input id="s-phone" class="input" type="tel" inputmode="numeric" maxlength="10" value="${esc((s.supportPhone || "").replace(/^\+91/, ""))}" placeholder="10-digit number"></div>
 
-    <button id="s-save" class="btn btn-primary btn-block" type="submit">Save settings</button>
-    <p id="s-err" class="err" role="alert"></p>
+    <div class="card stack">
+      <h2 class="h3">Delivery time slots</h2>
+      <label class="check"><input id="s-slots" type="checkbox" ${s.slotsEnabled ? "checked" : ""}> Time slots ON (OFF chesthe restaurant open unnappudu ventane delivery)</label>
+      <label class="check"><input id="s-adv" type="checkbox" ${s.advanceOrders ? "checked" : ""}> Advance orders (tomorrow ki, leka slot start kakamundhe)</label>
+      ${SLOT_KEYS.map(slotBox).join("")}
+      <p class="muted" style="margin:0">Prathi restaurant ki slot OFF / custom last order time: <b>Restaurants &amp; Menu → Edit</b> lo.</p>
+      <button id="s-save" class="btn btn-primary btn-block" type="submit">Save settings</button>
+      <p id="s-err" class="err" role="alert"></p>
+    </div>
   </form>`;
 
   const $ = (id) => document.getElementById(id);
+  const n = (id) => Math.round(Number($(id).value || 0));
   $("s-phone").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 10); });
   $("s-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = (m) => { $("s-err").textContent = m || ""; };
     err("");
     const phone = $("s-phone").value.trim();
+    const slots = {};
+    for (const k of SLOT_KEYS) {
+      const sl = {
+        on: $(`sl-${k}-on`).checked,
+        label: $(`sl-${k}-label`).value.trim() || DEFAULT_SLOTS[k].label,
+        orderFrom: $(`sl-${k}-of`).value,
+        orderTo: $(`sl-${k}-ot`).value,
+        delFrom: $(`sl-${k}-df`).value,
+        delTo: $(`sl-${k}-dt`).value,
+        max: n(`sl-${k}-max`)
+      };
+      if (!sl.orderFrom || !sl.orderTo || !sl.delFrom || !sl.delTo) return err(`${sl.label}: anni timings ivvandi.`);
+      if (minutesOf(sl.orderFrom) >= minutesOf(sl.orderTo)) return err(`${sl.label}: "Orders start" kanna "Last order" tarvatha undali.`);
+      if (minutesOf(sl.delFrom) >= minutesOf(sl.delTo)) return err(`${sl.label}: "Delivery from" kanna "Delivery to" tarvatha undali.`);
+      slots[k] = sl;
+    }
     const data = {
       acceptingOrders: $("s-accept").checked,
       closedMessage: $("s-closed").value.trim() || DEFAULT_SETTINGS.closedMessage,
-      deliveryCharge: Math.round(Number($("s-dc").value || 0)),
-      minOrder: Math.round(Number($("s-min").value || 0)),
-      freeDeliveryAbove: Math.round(Number($("s-free").value || 0)),
-      codLimit: Math.round(Number($("s-cod").value || 0)),
+      deliveryCharge: n("s-dc"),
+      minOrder: n("s-min"),
+      freeDeliveryAbove: n("s-free"),
+      packingCharge: n("s-pack"),
+      taxPercent: n("s-tax"),
+      codEnabled: $("s-coden").checked,
+      codLimit: n("s-cod"),
+      slotsEnabled: $("s-slots").checked,
+      advanceOrders: $("s-adv").checked,
+      slots,
       supportPhone: phone ? "+91" + phone : ""
     };
     if (data.deliveryCharge < 0 || data.deliveryCharge > 200) return err("Delivery charge ₹0–₹200 madhya undali.");
+    if (data.taxPercent < 0 || data.taxPercent > 28) return err("Tax 0–28% madhya undali.");
     if (phone && !isValidIndianMobile(phone)) return err("Support phone 10 digits undali.");
     const btn = $("s-save");
     btn.disabled = true;

@@ -400,3 +400,50 @@ details.more .input { margin-top: 4px; }
 .area-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 40px; gap: 6px; align-items: center; }
 .area-grid .input { min-height: 42px; padding: 0 10px; font-size: 14px; }
 .area-grid.head { font-size: 12px; font-weight: 700; color: var(--muted); }
+
+/* ===================== R3: cart, slots, addresses, coupons, bill ===================== */
+.slot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.slot-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; min-height: 64px; padding: 10px 12px; border-radius: 14px; border: 1.5px solid var(--line); background: #fff; font: inherit; color: var(--ink); cursor: pointer; transition: border-color .2s ease, background-color .2s ease; }
+.slot-opt b { font-size: 14px; }
+.slot-opt small { font-size: 12px; }
+.slot-opt.on { border-color: var(--ink); background: var(--yellow-soft); box-shadow: inset 0 0 0 1px var(--ink); }
+.slot-opt:disabled { opacity: .5; cursor: not-allowed; }
+.slot-opt:focus-visible, .addr-opt:focus-within { outline: 3px solid var(--yellow); outline-offset: 2px; }
+.slot-box { border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.slot-box legend { padding: 0 6px; font-size: 14px; }
+.slot-info { background: var(--yellow-soft); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
+.slot-line { margin: 8px 0 0; font-size: 14px; font-weight: 700; color: var(--yellow); }
+.o-slot { display: inline-block; margin: 2px 0; font-size: 12px; font-weight: 800; background: var(--yellow-soft); color: var(--ink); padding: 3px 9px; border-radius: 20px; }
+
+.addr-opt { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 14px; border: 1.5px solid var(--line); background: #fff; cursor: pointer; }
+label.addr-opt { justify-content: flex-start; }
+.addr-opt input { margin-top: 4px; accent-color: var(--ink); width: 18px; height: 18px; flex: none; }
+.addr-opt .meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.addr-opt small { font-size: 13px; color: var(--muted); }
+.addr-opt.on { border-color: var(--ink); background: var(--yellow-soft); }
+.addr-new { border-top: 1px dashed var(--line); padding-top: 10px; }
+
+.offer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1.5px dashed var(--orange); border-radius: 14px; background: #FFF7ED; }
+.offer.dim { opacity: .6; border-color: var(--line); background: #fff; }
+.offer .meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.coupon-code { display: inline-block; align-self: flex-start; font-family: ui-monospace, Menlo, monospace; font-weight: 800; font-size: 13px; letter-spacing: 1px; background: var(--ink); color: var(--yellow); padding: 2px 8px; border-radius: 6px; }
+.cp-applied { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 12px; background: #DCFCE7; color: #14532D; font-size: 14px; }
+.cp-applied.bad { background: #FEE2E2; color: #7F1D1D; }
+.bill-row.save { color: #15803D; font-weight: 700; }
+
+.o-item { padding: 14px 16px; }
+.o-link { display: block; text-decoration: none; color: inherit; }
+
+.invoice { max-width: 520px; }
+.inv-head { display: flex; align-items: center; gap: 12px; padding-bottom: 10px; border-bottom: 2px solid var(--ink); }
+.inv-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin: 12px 0; }
+.inv-meta small, .inv-to small { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+.inv-meta b { display: block; font-size: 14px; }
+.inv-to { font-size: 14px; line-height: 1.5; padding: 10px 0; margin-bottom: 6px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+
+@media print {
+  body { background: #fff !important; }
+  .no-print, .bottom-nav, .cart-bar, #toast { display: none !important; }
+  .invoice { box-shadow: none !important; max-width: none; padding: 0; }
+  .rise { animation: none !important; opacity: 1 !important; transform: none !important; }
+}

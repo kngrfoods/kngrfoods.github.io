@@ -6,10 +6,11 @@ import { db, OWNERS, OWNER_EMAILS } from "./firebase.js";
 import {
   collection, collectionGroup, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, Timestamp, deleteField
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { esc, topbarHTML, toast, ROLE_LABEL, isValidIndianMobile, formatPhone, isOpenNow, rupees } from "./ui.js";
+import { esc, topbarHTML, toast, ROLE_LABEL, isValidIndianMobile, formatPhone, isOpenNow, rupees, slotText } from "./ui.js";
 import { startRestaurants, renderRestaurants, getRestaurants } from "./admin-restaurants.js";
 import { renderSettings } from "./admin-settings.js";
 import { renderHomeSettings } from "./admin-home.js";
+import { renderCoupons } from "./admin-coupons.js";
 
 const root = document.getElementById("app");
 let me = null;
@@ -37,6 +38,7 @@ const TABS = [
   ["dashboard", "Dashboard"],
   ["restaurants", "Restaurants & Menu"],
   ["home", "Home & App"],
+  ["offers", "Offers & Coupons"],
   ["team", "Team"],
   ["settings", "Settings"]
 ];
@@ -67,6 +69,7 @@ function renderView() {
   else if (current === "team") { v.innerHTML = teamHTML(); bindTeam(); }
   else if (current === "restaurants") renderRestaurants(v);
   else if (current === "home") renderHomeSettings(v);
+  else if (current === "offers") renderCoupons(v);
   else renderSettings(v);
 }
 
@@ -122,6 +125,7 @@ function orderRowHTML(o) {
       <strong>#${esc(o.orderNo || "")} · ${esc(o.restaurantName)}</strong>
       <span class="muted" style="margin:0">${esc(o.customerName)} · ${esc(formatPhone(o.phone))} · ${esc(t)}</span>
       <span class="muted" style="margin:0">${esc((o.items || []).map((i) => i.name + " × " + i.qty).join(", "))}</span>
+      <span>${o.slot ? `<span class="badge badge-team">🕒 ${esc(slotText(o.slot))}</span>` : ""}${o.area ? ` <span class="badge">📍 ${esc(o.area)}</span>` : ""}${o.couponCode ? ` <span class="badge">🏷 ${esc(o.couponCode)}</span>` : ""}</span>
     </div>
     <div class="meta" style="align-items:flex-end">
       <span class="badge ${cls}">${esc(ST_LABEL[o.status] || o.status)}</span>

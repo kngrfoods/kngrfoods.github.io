@@ -73,6 +73,18 @@ function renderListPage() {
         <div class="stack"><label class="label" for="r-prep">Avg prep time (min)</label>
           <input id="r-prep" class="input" type="number" inputmode="numeric" min="5" max="90" step="5" value="20"></div>
       </div>
+      <fieldset class="slot-box">
+        <legend><b>Delivery slots</b> (ee restaurant ki)</legend>
+        <div class="row-2">
+          <label class="check"><input id="r-sl-lunch" type="checkbox" checked> Lunch</label>
+          <label class="check"><input id="r-sl-dinner" type="checkbox" checked> Dinner</label>
+        </div>
+        <div class="row-2">
+          <div class="stack"><label class="label" for="r-lunch-last">Lunch last order</label><input id="r-lunch-last" class="input" type="time"></div>
+          <div class="stack"><label class="label" for="r-dinner-last">Dinner last order</label><input id="r-dinner-last" class="input" type="time"></div>
+        </div>
+        <p class="muted" style="margin:0;font-size:12px">Khaali ga vadilesthe Settings lo time vasthundhi.</p>
+      </fieldset>
       <label class="check"><input id="r-feat" type="checkbox"> ⭐ Featured (home lo paina)</label>
       <label class="check"><input id="r-pop" type="checkbox"> 🔥 Popular badge</label>
       <details class="more">
@@ -117,6 +129,8 @@ function paintRestList() {
           <span class="badge">${Number(r.commission || 0)}% commission</span>
           ${r.featured ? '<span class="badge badge-restaurant">⭐ Featured</span>' : ""}
           ${r.popular ? '<span class="badge badge-restaurant">🔥 Popular</span>' : ""}
+          ${r.slotLunch === false ? '<span class="badge badge-off">No lunch</span>' : ""}
+          ${r.slotDinner === false ? '<span class="badge badge-off">No dinner</span>' : ""}
         </span>
       </div>
       <div class="actions" style="flex-wrap:wrap">
@@ -165,7 +179,11 @@ function bindRestForm() {
       featured: $("r-feat").checked,
       popular: $("r-pop").checked,
       logoUrl: $("r-logo").value.trim(),
-      coverUrl: $("r-cover").value.trim()
+      coverUrl: $("r-cover").value.trim(),
+      slotLunch: $("r-sl-lunch").checked,
+      slotDinner: $("r-sl-dinner").checked,
+      lunchLast: $("r-lunch-last").value || "",
+      dinnerLast: $("r-dinner-last").value || ""
     };
     if (data.name.length < 2) return err("Restaurant peru type cheyandi.");
     if (data.phone && !isValidIndianMobile(data.phone)) return err("Phone number 10 digits undali (leka khaali ga vadileyandi).");
@@ -222,6 +240,10 @@ function bindRestForm() {
         $("r-pop").checked = !!r.popular;
         $("r-logo").value = r.logoUrl || "";
         $("r-cover").value = r.coverUrl || "";
+        $("r-sl-lunch").checked = r.slotLunch !== false;
+        $("r-sl-dinner").checked = r.slotDinner !== false;
+        $("r-lunch-last").value = r.lunchLast || "";
+        $("r-dinner-last").value = r.dinnerLast || "";
         $("r-form-title").textContent = "Edit: " + r.name;
         $("r-save").textContent = "Save changes";
         $("r-cancel").hidden = false;

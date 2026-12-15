@@ -73,7 +73,7 @@ export function to12h(t) {
   return `${h}:${String(m).padStart(2, "0")} ${ap}`;
 }
 
-function minutesOf(t) {
+export function minutesOf(t) {
   const [h, m] = String(t || "0:0").split(":").map(Number);
   return h * 60 + m;
 }
@@ -111,3 +111,28 @@ export const DEFAULT_AREAS = [
 
 export const DEFAULT_CATEGORIES = ["Biryani", "Meals", "Fried Rice", "Curry", "Tiffin", "Roti & Curry", "Chinese", "Snacks", "Sweets", "Drinks"];
 
+
+// ---------- R3: Delivery time slots (Admin → Settings lo marchochu) ----------
+export const DEFAULT_SLOTS = {
+  lunch:  { on: true, label: "Lunch",  orderFrom: "10:30", orderTo: "13:00", delFrom: "12:30", delTo: "14:00", max: 40 },
+  dinner: { on: true, label: "Dinner", orderFrom: "17:00", orderTo: "20:00", delFrom: "19:30", delTo: "21:30", max: 40 }
+};
+export const SLOT_KEYS = ["lunch", "dinner"];
+
+// Local date "2026-12-16"
+export function dateKey(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+export function dayLabel(key) {
+  const t = new Date();
+  if (key === dateKey(t)) return "Today";
+  t.setDate(t.getDate() + 1);
+  if (key === dateKey(t)) return "Tomorrow";
+  const [y, m, d] = String(key).split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+}
+// "Lunch · Today · 12:30 PM – 2:00 PM"
+export function slotText(sl) {
+  if (!sl) return "ASAP";
+  return `${sl.label} · ${dayLabel(sl.date)} · ${to12h(sl.delFrom)} – ${to12h(sl.delTo)}`;
+}

@@ -126,3 +126,10 @@ Kashinagar local restaurants nunchi food delivery app.
 | `permission-denied` / Database ✗ | `firestore.rules` Firebase lo Publish ayyindha check |
 | Page lo patha version | `Ctrl + Shift + R` (hard refresh) |
 | 404 page | Settings → Pages lo branch `main`, folder `/ (root)` check; 2 nimishalu wait |
+
+## R3 — Cart, coupons, time slots (Dec 2026)
+1. Ee zip lo anni files GitHub repo lo upload cheyandi (kotha file: **admin-coupons.js**).
+2. **firestore.rules** text motham Firebase → Firestore → Rules lo paste chesi **Publish** cheyandi (coupons, slotCounts, bill checks kosam — idhi cheyakapothe orders fail avuthayi).
+3. Admin → **Settings**: Lunch / Dinner slot timings, packing, COD ON/limit check chesi **Save settings** okkasari nokkandi.
+4. Admin → **Offers & Coupons** lo coupons create cheyandi.
+5. Admin → Restaurants → Edit lo prathi restaurant ki Lunch/Dinner ON/OFF, custom last order time.

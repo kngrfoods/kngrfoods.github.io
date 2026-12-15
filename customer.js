@@ -5,11 +5,11 @@
 import { auth, db } from "./firebase.js";
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  collection, collectionGroup, doc, getDoc, setDoc, addDoc, updateDoc, onSnapshot, query, where, serverTimestamp
+  collection, collectionGroup, doc, getDoc, setDoc, addDoc, updateDoc, onSnapshot, query, where, serverTimestamp, increment
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { renderLogin, phoneOf } from "./auth.js";
-import { esc, toast, to12h, isOpenNow, rupees, formatPhone, loadingHTML, DEFAULT_AREAS } from "./ui.js";
-import { DEFAULT_SETTINGS } from "./admin-settings.js";
+import { esc, toast, to12h, isOpenNow, rupees, formatPhone, loadingHTML, DEFAULT_AREAS, SLOT_KEYS, minutesOf, dateKey, dayLabel, slotText } from "./ui.js";
+import { mergeSettings } from "./admin-settings.js";
 
 const root = document.getElementById("app");
 
@@ -19,7 +19,9 @@ const root = document.getElementById("app");
 const S = {
   user: null,
   profile: null,          // users/{uid}
-  settings: { ...DEFAULT_SETTINGS },
+  settings: mergeSettings(),
+  coupons: [],            // R3 offers
+  slotCounts: {},         // "2026-12-16_lunch" -> orders count
   restaurants: [],
   items: [],              // anni restaurants menu items (rid tho)
   orders: [],             // naa orders
@@ -68,20 +70,12 @@ function setQty(item, qty) {
   paintCartBar();
 }
 
-function bill() {
-  const lines = cartLines();
-  const itemTotal = lines.reduce((a, l) => a + l.price * l.qty, 0);
-  const s = S.settings;
-  const freeDel = s.freeDeliveryAbove > 0 && itemTotal >= s.freeDeliveryAbove;
-  const deliveryCharge = lines.length ? (freeDel ? 0 : Number(s.deliveryCharge || 0)) : 0;
-  return { lines, itemTotal, deliveryCharge, freeDel, total: itemTotal + deliveryCharge };
-}
 
 // ---------------------------------------------------------------------
 // Data (realtime)
 // ---------------------------------------------------------------------
 onSnapshot(doc(db, "settings", "app"), (d) => {
-  S.settings = { ...DEFAULT_SETTINGS, ...(d.exists() ? d.data() : {}) };
+  S.settings = mergeSettings(d.exists() ? d.data() : {});
   refresh();
 }, () => {});
 
@@ -90,6 +84,11 @@ onSnapshot(doc(db, "settings", "home"), (d) => {
   if (!S.home.areas || !S.home.areas.length) S.home.areas = DEFAULT_AREAS;
   refresh();
 }, () => { S.home.areas = DEFAULT_AREAS; });
+
+onSnapshot(collection(db, "coupons"), (snap) => {
+  S.coupons = snap.docs.map((d) => ({ code: d.id, ...d.data() }));
+  refresh();
+}, () => { S.coupons = []; });
 
 onSnapshot(collection(db, "restaurants"), (snap) => {
   S.restaurants = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
@@ -141,7 +140,7 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 // ---------------------------------------------------------------------
-// Router: #/  #/r/<id>  #/cart  #/orders  #/order/<id>  #/profile  #/login/<next>
+// Router: #/  #/r/<id>  #/cart  #/orders  #/order/<id>  #/bill/<id>  #/profile  #/login/<next>
 // ---------------------------------------------------------------------
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
@@ -166,6 +165,7 @@ function render() {
   else if (r.name === "cart") renderCart(screen);
   else if (r.name === "orders") renderOrders(screen);
   else if (r.name === "order") renderTrack(screen, r.arg);
+  else if (r.name === "bill") renderBillPage(screen, r.arg);
   else if (r.name === "profile") renderProfile(screen);
   else renderHome(screen);
   paintCartBar();
@@ -177,7 +177,10 @@ function refresh() {
   const r = route();
   if (r.name === "login" || !authReady || (!S.user && !guestOK())) return;
   if (!document.getElementById("screen")) return render();
-  if (r.name === "cart") { paintCartLines(); paintBill(); paintCartBar(); return; }
+  if (r.name === "cart") {
+    if (!document.getElementById("co-wrap")) return render();
+    paintCartLines(); paintSlots(); paintAddrList(); paintCoupons(); paintBill(); paintPay(); paintCartBar(); return;
+  }
   if (r.name === "profile" || r.name === "order") { paintCartBar(); return; }
   if (r.name === "home") {
     // Search type chesthunnappudu input poakunda sections maatrame
@@ -201,7 +204,7 @@ function shell() {
 
 function paintNav(name) {
   document.querySelectorAll("[data-nav]").forEach((a) => {
-    const on = a.dataset.nav === name || (name === "order" && a.dataset.nav === "orders") || (name === "r" && a.dataset.nav === "home");
+    const on = a.dataset.nav === name || ((name === "order" || name === "bill") && a.dataset.nav === "orders") || (name === "r" && a.dataset.nav === "home");
     a.classList.toggle("on", on);
     if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
@@ -214,7 +217,7 @@ function paintCartBar() {
   const bar = document.getElementById("cart-bar");
   if (!bar) return;
   const r = route().name;
-  if (!n || r === "cart" || r === "order") { bar.hidden = true; return; }
+  if (!n || r === "cart" || r === "order" || r === "bill") { bar.hidden = true; return; }
   const b = bill();
   const rest = S.restaurants.find((x) => x.id === cart.rid);
   bar.hidden = false;
@@ -238,7 +241,7 @@ function etaText(r) {
   const lo = Math.round((prep + km * 3 + 5) / 5) * 5;
   return `${lo}–${lo + 10} min`;
 }
-const openRest = (rid) => { const r = S.restaurants.find((x) => x.id === rid); return r && isOpenNow(r); };
+const openRest = (rid) => { const r = S.restaurants.find((x) => x.id === rid); return r && canOrder(r); };
 
 let bannerTimer = null;
 
@@ -404,13 +407,13 @@ function thumb(name, url, cls) {
 
 function foodCard(it) {
   const r = S.restaurants.find((x) => x.id === it.rid);
-  const open = r && isOpenNow(r);
+  const open = r && canOrder(r);
   return `
   <a class="f-card ${open ? "" : "closed"}" href="#/r/${esc(it.rid)}">
     ${thumb(it.name, it.imageUrl, "f-img")}
     <div class="f-body">
       <div class="row" style="gap:6px;align-items:flex-start"><span class="veg-mark ${it.veg ? "" : "nonveg"}" style="margin-top:3px"></span><strong class="f-name">${esc(it.name)}</strong></div>
-      <div class="f-sub">${esc(r ? r.name : "")}${open ? "" : " · Closed"}</div>
+      <div class="f-sub">${esc(r ? r.name : "")}${open ? "" : " · Orders closed"}</div>
       <div class="row" style="justify-content:space-between"><span class="price">${rupees(it.price)}</span>${it.bestseller ? '<span class="tag-best">★ Bestseller</span>' : ""}</div>
     </div>
   </a>`;
@@ -420,7 +423,7 @@ function featuredCard(r) {
   const open = isOpenNow(r);
   const fee = deliveryFee();
   return `
-  <a class="rf-card ${open ? "" : "closed"}" href="#/r/${esc(r.id)}">
+  <a class="rf-card ${canOrder(r) ? "" : "closed"}" href="#/r/${esc(r.id)}">
     <div class="rf-cover" style="background:${tint(r.name)}">
       ${r.coverUrl ? `<img src="${esc(r.coverUrl)}" alt="" loading="lazy">` : `<span>${esc(initials(r.name))}</span>`}
       <em class="r-badge ${open ? "" : "off"}">${open ? "● Open" : closedText(r)}</em>
@@ -497,7 +500,7 @@ function paintRestList() {
   });
   const minPrice = (r) => { const its = items.filter((i) => i.rid === r.id); return its.length ? Math.min(...its.map((i) => i.price)) : 9e9; };
   if (S.fPrice) list = [...list].sort((a, b) => minPrice(a) - minPrice(b));
-  else list = [...list].sort((a, b) => Number(isOpenNow(b)) - Number(isOpenNow(a)) || Number(!!b.popular) - Number(!!a.popular) || a.name.localeCompare(b.name));
+  else list = [...list].sort((a, b) => Number(canOrder(b)) - Number(canOrder(a)) || Number(!!b.popular) - Number(!!a.popular) || a.name.localeCompare(b.name));
   if (!list.length) {
     el.innerHTML = `<div class="soon">${S.restaurants.length ? "Ee search ki restaurants dorakaledhu." : "Restaurants inka add avvaledhu. Twaralo vasthayi!"}</div>`;
     return;
@@ -510,7 +513,7 @@ function paintRestList() {
     const cats = [...new Set(its.map((i) => i.category || "Others"))].slice(0, 3).join(" · ");
     const hit = q ? its.filter((i) => i.name.toLowerCase().includes(q)).slice(0, 2).map((i) => i.name).join(", ") : "";
     return `
-    <a class="r-card ${open ? "" : "closed"}" href="#/r/${esc(r.id)}" style="animation-delay:${Math.min(n, 8) * 0.04}s">
+    <a class="r-card ${canOrder(r) ? "" : "closed"}" href="#/r/${esc(r.id)}" style="animation-delay:${Math.min(n, 8) * 0.04}s">
       <div class="r-tile" style="background:${tint(r.name)}">
         ${r.logoUrl ? `<img src="${esc(r.logoUrl)}" alt="" loading="lazy">` : `<span>${esc(initials(r.name))}</span>`}
         <em class="r-badge ${open ? "" : "off"}">${open ? "● Open" : closedText(r)}</em>
@@ -592,6 +595,8 @@ function renderRestaurant(el, rid) {
     return;
   }
   const open = isOpenNow(r);
+  const can = canOrder(r);
+  const next = S.settings.slotsEnabled ? slotsFor(r)[0] : null;
   const fee = deliveryFee();
   const its = S.items.filter((i) => i.rid === rid && (!S.vegOnly || i.veg)).sort((a, b) => a.name.localeCompare(b.name));
   const best = its.filter((i) => i.bestseller || i.special);
@@ -624,15 +629,16 @@ function renderRestaurant(el, rid) {
     </div>
   </section>
   <div class="c-pad stack">
-    ${open ? "" : `<div class="notice">Ee restaurant ippudu closed. Menu chudochu, kani order ${r.isOpen === false ? "ivvala" : to12h(r.openTime) + " tarvatha"} maatrame.</div>`}
+    ${can ? (next ? `<div class="slot-info">🕒 Next delivery: <b>${esc(slotText(next))}</b></div>` : "")
+      : `<div class="notice">${r.isOpen === false ? "Ee restaurant ivvala closed. Menu chudochu." : S.settings.slotsEnabled ? "Ippudu orders teesukovatledhu. " + esc(slotHint()) : "Ee restaurant ippudu closed. Menu chudochu, kani order " + to12h(r.openTime) + " tarvatha maatrame."}</div>`}
     <div class="row gap">
       <button id="veg-only-r" type="button" class="chip ${S.vegOnly ? "on" : ""}" aria-pressed="${S.vegOnly}">🟢 Veg only</button>
     </div>
     <div id="menu-list">
       ${!S.loaded.m ? '<div class="skeleton" style="height:80px"></div>' :
         !its.length ? '<div class="soon">Menu inka add avvaledhu.</div>' : `
-        ${best.length ? `<h2 class="cat-title">★ Bestsellers &amp; Specials</h2>${best.map((it) => itemRow(it, open)).join("")}` : ""}
-        ${catKeys.map((cat) => `<h2 class="cat-title">${esc(cat)}</h2>${groups[cat].map((it) => itemRow(it, open)).join("")}`).join("")}`}
+        ${best.length ? `<h2 class="cat-title">★ Bestsellers &amp; Specials</h2>${best.map((it) => itemRow(it, can)).join("")}` : ""}
+        ${catKeys.map((cat) => `<h2 class="cat-title">${esc(cat)}</h2>${groups[cat].map((it) => itemRow(it, can)).join("")}`).join("")}`}
     </div>
   </div>`;
 
@@ -646,7 +652,7 @@ function renderRestaurant(el, rid) {
     const cur = cart.rid === rid ? (cart.items[id] || 0) : 0;
     setQty(it, b.dataset.dec ? cur - 1 : cur + 1);
     // Same item rendu sections lo unte (Bestsellers + category) rendu update
-    document.querySelectorAll(`.m-row[data-item="${CSS.escape(id)}"]`).forEach((row) => { row.outerHTML = itemRow(it, open); });
+    document.querySelectorAll(`.m-row[data-item="${CSS.escape(id)}"]`).forEach((row) => { row.outerHTML = itemRow(it, can); });
   });
 }
 
@@ -683,38 +689,190 @@ function itemRow(it, open) {
 }
 
 // ---------------------------------------------------------------------
-// CART + CHECKOUT
+// CART + CHECKOUT (R3: time slots, saved addresses, area charge, coupons, COD rules)
 // ---------------------------------------------------------------------
+const CO = { slotId: "", addrId: "", adding: false, coupon: "", na: { label: "Home", area: "", address: "", landmark: "", lat: null, lng: null, acc: 0 }, save: true };
+
+// ----- Time slots -----
+function slotsFor(r, now = new Date()) {
+  const s = S.settings;
+  if (!s.slotsEnabled || !r) return [];
+  const cur = now.getHours() * 60 + now.getMinutes();
+  const today = dateKey(now);
+  const t = new Date(now);
+  t.setDate(t.getDate() + 1);
+  const tomorrow = dateKey(t);
+  const ok = (k) => s.slots[k] && s.slots[k].on && (k === "lunch" ? r.slotLunch !== false : r.slotDinner !== false);
+  const mk = (k, date) => {
+    const b = s.slots[k];
+    const last = (k === "lunch" ? r.lunchLast : r.dinnerLast) || b.orderTo;
+    return { id: `${date}_${k}`, key: k, label: b.label, date, orderFrom: b.orderFrom, orderTo: last, delFrom: b.delFrom, delTo: b.delTo, max: Number(b.max || 0) };
+  };
+  const out = [];
+  SLOT_KEYS.forEach((k) => {
+    if (!ok(k)) return;
+    const sl = mk(k, today);
+    if (cur < minutesOf(sl.orderTo) && (cur >= minutesOf(sl.orderFrom) || s.advanceOrders)) out.push(sl);
+  });
+  if (s.advanceOrders) SLOT_KEYS.forEach((k) => { if (ok(k)) out.push(mk(k, tomorrow)); });
+  return out;
+}
+// Ee restaurant nunchi ippudu order cheyocha?
+function canOrder(r) {
+  if (!r || r.isOpen === false) return false;
+  return S.settings.slotsEnabled ? slotsFor(r).length > 0 : isOpenNow(r);
+}
+const slotFull = (sl) => sl.max > 0 && (S.slotCounts[sl.id] || 0) >= sl.max;
+function curSlot() {
+  const r = S.restaurants.find((x) => x.id === cart.rid);
+  return slotsFor(r).find((x) => x.id === CO.slotId) || null;
+}
+async function loadSlotCounts(list, force) {
+  const need = list.filter((sl) => sl.max > 0 && (force || !(sl.id in S.slotCounts)));
+  if (!need.length) return;
+  await Promise.all(need.map(async (sl) => {
+    try { const d = await getDoc(doc(db, "slotCounts", sl.id)); S.slotCounts[sl.id] = d.exists() ? Number(d.data().count || 0) : 0; }
+    catch (_) { S.slotCounts[sl.id] = 0; }
+  }));
+  paintSlots();
+}
+
+// ----- Saved addresses -----
+function addresses() {
+  const p = S.profile || {};
+  if (Array.isArray(p.addresses) && p.addresses.length) return p.addresses;
+  if (p.address) return [{ id: "a1", label: "Home", area: p.area || myArea() || "", address: p.address, landmark: p.landmark || "" }];
+  return [];
+}
+function selAddr() {
+  const list = addresses();
+  if (CO.adding || !list.length) return null;
+  return list.find((a) => a.id === CO.addrId) || list.find((a) => a.id === (S.profile || {}).defaultAddr) || list[0];
+}
+const findArea = (name) => (S.home.areas || []).find((a) => a.name === name) || null;
+function checkoutArea() {
+  if (CO.adding || !addresses().length) return findArea(CO.na.area);
+  const a = selAddr();
+  return a ? findArea(a.area || myArea()) : null;
+}
+
+// ----- Coupons -----
+function liveOrders() { return S.orders.filter((o) => !["cancelled", "rejected"].includes(o.status)); }
+function couponError(c, itemTotal) {
+  if (!c) return "Ee coupon code ledhu.";
+  if (c.active === false) return "Ee coupon ippudu OFF lo undhi.";
+  if (c.expires && c.expires < dateKey()) return "Ee coupon expire ayyindhi.";
+  if (c.rid && c.rid !== cart.rid) {
+    const r = S.restaurants.find((x) => x.id === c.rid);
+    return `Ee coupon ${r ? r.name : "okka restaurant"} ki maatrame.`;
+  }
+  if (c.minOrder && itemTotal < c.minOrder) return `Ee coupon ki item total ${rupees(c.minOrder)} undali (inka ${rupees(c.minOrder - itemTotal)}).`;
+  if (c.firstOnly && liveOrders().length) return "Ee coupon first order ki maatrame.";
+  if (c.perUser > 0 && liveOrders().filter((o) => o.couponCode === c.code).length >= c.perUser) return "Meeru ee coupon already vaadesaru.";
+  return "";
+}
+function couponDiscount(c, itemTotal) {
+  if (c.type === "percent") {
+    let d = Math.round((itemTotal * Number(c.value || 0)) / 100);
+    if (c.maxDiscount) d = Math.min(d, Number(c.maxDiscount));
+    return Math.min(d, itemTotal);
+  }
+  if (c.type === "flat") return Math.min(Number(c.value || 0), itemTotal);
+  return 0;
+}
+function couponText(c) {
+  if (c.type === "percent") return `${Number(c.value)}% OFF${c.maxDiscount ? ` up to ${rupees(c.maxDiscount)}` : ""}`;
+  if (c.type === "flat") return `${rupees(c.value)} OFF`;
+  return "FREE delivery";
+}
+
+function bill() {
+  const lines = cartLines();
+  const itemTotal = lines.reduce((a, l) => a + l.price * l.qty, 0);
+  const s = S.settings;
+  const area = checkoutArea() || areaInfo();
+  const baseDel = area ? Number(area.charge || 0) : Number(s.deliveryCharge || 0);
+  const cpn = lines.length && CO.coupon ? S.coupons.find((c) => c.code === CO.coupon) : null;
+  const coupon = cpn && !couponError(cpn, itemTotal) ? cpn : null;
+  const freeDel = (s.freeDeliveryAbove > 0 && itemTotal >= s.freeDeliveryAbove) || (coupon && coupon.type === "freedel");
+  const deliveryCharge = lines.length ? (freeDel ? 0 : baseDel) : 0;
+  const packingCharge = lines.length ? Math.round(Number(s.packingCharge || 0)) : 0;
+  const tax = lines.length ? Math.round((itemTotal * Number(s.taxPercent || 0)) / 100) : 0;
+  const discount = coupon ? couponDiscount(coupon, itemTotal) : 0;
+  return { lines, itemTotal, area, baseDel, deliveryCharge, freeDel: !!freeDel, packingCharge, tax, discount, coupon,
+    total: itemTotal + deliveryCharge + packingCharge + tax - discount };
+}
+
 function renderCart(el) {
   const p = S.profile || {};
+  if (!CO.na.area) CO.na.area = myArea();
+  const areas = S.home.areas || [];
   el.innerHTML = `
   <header class="c-head rise">
     <div class="row" style="gap:10px"><a class="icon-btn" href="#/" aria-label="Back">${icon("back")}</a><h1 class="h2" style="margin:0">Your cart</h1></div>
   </header>
   <div class="c-pad stack">
     <section id="cart-lines" class="card stack rise"></section>
-    <section id="cart-bill" class="card rise d1"></section>
+    <div id="co-wrap" class="stack">
+      <section id="co-slot" class="card stack rise d1" aria-labelledby="slot-h">
+        <h2 id="slot-h" class="h3">🕒 Delivery time</h2>
+        <div id="slot-list" class="slot-grid"></div>
+      </section>
 
-    <form id="co-form" class="card stack rise d2" novalidate>
-      <h2 class="h3">Delivery details</h2>
-      <label class="label" for="co-name">Mee peru</label>
-      <input id="co-name" class="input" maxlength="40" autocomplete="name" value="${esc(p.name || "")}" required>
-      <label class="label" for="co-addr">Address (house / street)</label>
-      <textarea id="co-addr" class="input" rows="2" maxlength="160" autocomplete="street-address" required style="padding-top:12px;min-height:72px">${esc(p.address || "")}</textarea>
-      <label class="label" for="co-land">Landmark</label>
-      <input id="co-land" class="input" maxlength="60" placeholder="e.g. Temple daggara" value="${esc(p.landmark || "")}">
-      <label class="label" for="co-note">Restaurant ki note (optional)</label>
-      <input id="co-note" class="input" maxlength="100" placeholder="e.g. Less spicy">
-      <span class="label">Payment</span>
-      <div class="pay-opt on">${icon("cash")}<div><strong>Cash on delivery</strong><div class="muted" style="margin:0;font-size:13px">Delivery appudu cash / UPI ivvandi</div></div></div>
-      <div class="pay-opt off" aria-disabled="true">${icon("card")}<div><strong>Online payment</strong><div class="muted" style="margin:0;font-size:13px">Twaralo vasthundhi</div></div></div>
-      <button id="co-place" class="btn btn-primary btn-block btn-lg" type="submit">Place order</button>
-      <p id="co-err" class="err" role="alert"></p>
-      <p class="muted" style="margin:0;font-size:12px">Order pettaka restaurant confirm chesthundhi. Status ee app lo live ga kanipisthundhi.</p>
-    </form>
+      <section class="card stack rise d1" aria-labelledby="addr-h">
+        <h2 id="addr-h" class="h3">📍 Delivery address</h2>
+        <label class="label" for="co-name">Mee peru</label>
+        <input id="co-name" class="input" maxlength="40" autocomplete="name" value="${esc(p.name || "")}">
+        <div id="addr-list" class="stack" style="gap:8px"></div>
+        <div id="addr-new" class="stack addr-new">
+          <span class="label">Address type</span>
+          <div class="chips" id="na-lbl">${["Home", "Work", "Other"].map((l) => `<button type="button" class="chip ${CO.na.label === l ? "on" : ""}" data-lbl="${l}">${l === "Home" ? "🏠" : l === "Work" ? "💼" : "📌"} ${l}</button>`).join("")}</div>
+          <label class="label" for="na-area">Area</label>
+          <select id="na-area" class="input">
+            <option value="">— Area select cheyandi —</option>
+            ${areas.map((a) => `<option value="${esc(a.name)}" ${a.name === CO.na.area ? "selected" : ""}>${esc(a.name)}${a.km ? ` (${esc(a.km)} km)` : ""} · ${Number(a.charge) ? rupees(a.charge) : "Free"}</option>`).join("")}
+          </select>
+          <label class="label" for="na-addr">House / street</label>
+          <textarea id="na-addr" class="input" rows="2" maxlength="160" autocomplete="street-address" style="padding-top:12px;min-height:72px">${esc(CO.na.address)}</textarea>
+          <label class="label" for="na-land">Landmark</label>
+          <input id="na-land" class="input" maxlength="60" placeholder="e.g. Temple daggara" value="${esc(CO.na.landmark)}">
+          <button id="na-gps" class="btn btn-ghost btn-block" type="button">${icon("pin", 16)} Current location add cheyi (GPS)</button>
+          <p id="na-gps-msg" class="muted" style="margin:0;font-size:13px"></p>
+          <label class="check"><input id="na-save" type="checkbox" ${CO.save ? "checked" : ""}> Ee address save cheyi</label>
+          <button id="na-back" class="btn btn-ghost btn-sm" type="button" hidden>← Saved address vaadu</button>
+        </div>
+      </section>
+
+      <section id="co-coupon" class="card stack rise d2" aria-labelledby="cp-h">
+        <h2 id="cp-h" class="h3">🏷 Offers &amp; coupons</h2>
+        <div class="row" style="gap:8px">
+          <label class="sr-only" for="cp-in">Coupon code</label>
+          <input id="cp-in" class="input" maxlength="15" placeholder="Coupon code" style="text-transform:uppercase;flex:1" autocapitalize="characters">
+          <button id="cp-apply" class="btn btn-primary" type="button">Apply</button>
+        </div>
+        <div id="cp-msg"></div>
+        <div id="offer-list" class="stack" style="gap:8px"></div>
+      </section>
+
+      <section id="cart-bill" class="card rise d2"></section>
+
+      <form id="co-form" class="card stack rise d3" novalidate>
+        <label class="label" for="co-note">Restaurant ki note (optional)</label>
+        <input id="co-note" class="input" maxlength="100" placeholder="e.g. Less spicy">
+        <span class="label">Payment</span>
+        <div id="pay-box" class="stack" style="gap:8px"></div>
+        <button id="co-place" class="btn btn-primary btn-block btn-lg" type="submit">Place order</button>
+        <p id="co-err" class="err" role="alert"></p>
+        <p class="muted" style="margin:0;font-size:12px">Restaurant accept cheyakamundhu maatrame customer cancel cheyochu. Accept ayyaka cancel kosam support ki call cheyandi.</p>
+      </form>
+    </div>
   </div>`;
   paintCartLines();
+  paintSlots();
+  paintAddrList();
+  paintCoupons();
   paintBill();
+  paintPay();
   bindCheckout();
 }
 
@@ -722,20 +880,18 @@ function paintCartLines() {
   const el = document.getElementById("cart-lines");
   if (!el) return;
   const lines = cartLines();
-  const form = document.getElementById("co-form");
+  const wrap = document.getElementById("co-wrap");
   if (!lines.length) {
     el.innerHTML = `<div class="soon" style="border:0">Cart khaali ga undhi.<br><a class="btn btn-primary" href="#/" style="margin-top:12px">Restaurants chudandi</a></div>`;
-    if (form) form.hidden = true;
-    const billEl = document.getElementById("cart-bill");
-    if (billEl) billEl.hidden = true;
+    if (wrap) wrap.hidden = true;
     return;
   }
-  if (form) form.hidden = false;
+  if (wrap) wrap.hidden = false;
   const r = S.restaurants.find((x) => x.id === cart.rid);
   el.innerHTML = `
     <div class="row" style="justify-content:space-between">
       <div><div class="h3" style="margin:0">${esc(r ? r.name : "")}</div>
-      <div class="muted" style="margin:0;font-size:13px">${r && isOpenNow(r) ? "Open now" : "Ippudu closed"}</div></div>
+      <div class="muted" style="margin:0;font-size:13px">${r && canOrder(r) ? (S.settings.slotsEnabled ? "Orders open" : "Open now") : "Ippudu orders levu"}</div></div>
       <a class="btn btn-ghost btn-sm" href="#/r/${esc(cart.rid)}">+ Add more</a>
     </div>
     ${lines.map((l) => `
@@ -757,8 +913,97 @@ function paintCartLines() {
     if (!it) return;
     setQty(it, (cart.items[id] || 0) + (b.dataset.inc ? 1 : -1));
     paintCartLines();
+    paintCoupons();
     paintBill();
+    paintPay();
   };
+}
+
+function paintSlots() {
+  const box = document.getElementById("co-slot");
+  const el = document.getElementById("slot-list");
+  if (!box || !el) return;
+  if (!S.settings.slotsEnabled) { box.hidden = true; return; }
+  box.hidden = false;
+  const r = S.restaurants.find((x) => x.id === cart.rid);
+  const list = slotsFor(r);
+  if (!list.length) {
+    el.innerHTML = `<div class="notice" style="grid-column:1/-1">Ee restaurant ki ippudu delivery slots levu. ${esc(slotHint())}</div>`;
+    CO.slotId = "";
+    return;
+  }
+  if (!list.some((x) => x.id === CO.slotId && !slotFull(x))) CO.slotId = (list.find((x) => !slotFull(x)) || {}).id || "";
+  el.innerHTML = list.map((sl) => {
+    const full = slotFull(sl);
+    return `
+    <button type="button" class="slot-opt ${sl.id === CO.slotId ? "on" : ""}" data-slot="${esc(sl.id)}" ${full ? "disabled" : ""} aria-pressed="${sl.id === CO.slotId}">
+      <b>${esc(dayLabel(sl.date))} · ${esc(sl.label)}</b>
+      <small>${esc(to12h(sl.delFrom))} – ${esc(to12h(sl.delTo))}</small>
+      <small class="${full ? "err" : "muted"}" style="margin:0">${full ? "Slot full" : `Last order ${esc(to12h(sl.orderTo))}`}</small>
+    </button>`;
+  }).join("");
+  loadSlotCounts(list, false);
+}
+
+function slotHint() {
+  const s = S.settings;
+  return SLOT_KEYS.filter((k) => s.slots[k] && s.slots[k].on).map((k) => `${s.slots[k].label}: orders ${to12h(s.slots[k].orderFrom)}–${to12h(s.slots[k].orderTo)}`).join(" · ");
+}
+
+function paintAddrList() {
+  const el = document.getElementById("addr-list");
+  const form = document.getElementById("addr-new");
+  if (!el || !form) return;
+  const list = addresses();
+  if (!list.length) CO.adding = true;
+  const sel = selAddr();
+  el.innerHTML = list.length && !CO.adding ? list.map((a) => {
+    const area = a.area || myArea();
+    return `
+    <label class="addr-opt ${sel && sel.id === a.id ? "on" : ""}">
+      <input type="radio" name="addr" value="${esc(a.id)}" ${sel && sel.id === a.id ? "checked" : ""}>
+      <span class="meta">
+        <b>${a.label === "Work" ? "💼" : a.label === "Other" ? "📌" : "🏠"} ${esc(a.label || "Home")}${area ? ` · ${esc(area)}` : ""}</b>
+        <small>${esc(a.address)}${a.landmark ? ", " + esc(a.landmark) : ""}</small>
+        ${!area ? '<small class="err" style="margin:0">Area ledhu — "+ New address" tho malli add cheyandi</small>' : ""}
+        ${a.lat != null ? '<small class="hint-ok" style="margin:0">📍 GPS location undhi</small>' : ""}
+      </span>
+    </label>`;
+  }).join("") + `<button id="addr-add" class="btn btn-ghost btn-sm" type="button">+ New address</button>` : "";
+  form.hidden = !CO.adding;
+  const back = document.getElementById("na-back");
+  if (back) back.hidden = !list.length;
+}
+
+function paintCoupons() {
+  const box = document.getElementById("co-coupon");
+  const list = document.getElementById("offer-list");
+  const msg = document.getElementById("cp-msg");
+  if (!box || !list || !msg) return;
+  const itemTotal = cartLines().reduce((a, l) => a + l.price * l.qty, 0);
+  const today = dateKey();
+  const offers = S.coupons.filter((c) => c.active !== false && c.show !== false && !(c.expires && c.expires < today) && (!c.rid || c.rid === cart.rid));
+  if (CO.coupon) {
+    const c = S.coupons.find((x) => x.code === CO.coupon);
+    const e = couponError(c, itemTotal);
+    msg.innerHTML = e
+      ? `<div class="cp-applied bad"><span><b>${esc(CO.coupon)}</b> — ${esc(e)}</span><button type="button" class="btn btn-ghost btn-sm" data-cp-remove>Remove</button></div>`
+      : `<div class="cp-applied"><span>✓ <b>${esc(c.code)}</b> applied · ${c.type === "freedel" ? "FREE delivery" : "You save " + rupees(couponDiscount(c, itemTotal))}</span><button type="button" class="btn btn-ghost btn-sm" data-cp-remove>Remove</button></div>`;
+  } else msg.innerHTML = "";
+  list.innerHTML = offers.length ? offers.map((c) => {
+    const e = couponError(c, itemTotal);
+    const on = CO.coupon === c.code && !e;
+    return `
+    <div class="offer ${e ? "dim" : ""}">
+      <div class="meta">
+        <span class="coupon-code">${esc(c.code)}</span>
+        <b>${esc(couponText(c))}</b>
+        <small class="muted" style="margin:0">${esc(c.text || "")}${c.minOrder ? ` · Min ${rupees(c.minOrder)}` : ""}${c.expires ? ` · Till ${esc(c.expires)}` : ""}</small>
+        ${e && !on ? `<small class="muted" style="margin:0">${esc(e)}</small>` : ""}
+      </div>
+      ${on ? '<span class="badge badge-delivery">Applied</span>' : `<button type="button" class="btn btn-ghost btn-sm" data-cp="${esc(c.code)}" ${e ? "disabled" : ""}>Apply</button>`}
+    </div>`;
+  }).join("") : `<p class="muted" style="margin:0;font-size:13px">Ippudu offers levu. Coupon code unte paina type cheyandi.</p>`;
 }
 
 function paintBill() {
@@ -773,10 +1018,32 @@ function paintBill() {
   el.innerHTML = `
     <h2 class="h3">Bill details</h2>
     <div class="bill-row"><span>Item total</span><span>${rupees(b.itemTotal)}</span></div>
-    <div class="bill-row"><span>Delivery charge</span><span>${b.freeDel ? '<s class="muted">' + rupees(s.deliveryCharge) + "</s> FREE" : rupees(b.deliveryCharge)}</span></div>
+    <div class="bill-row"><span>Delivery${b.area ? ` (${esc(b.area.name)}${b.area.km ? ", " + esc(b.area.km) + " km" : ""})` : ""}</span><span>${b.freeDel && b.baseDel ? '<s class="muted">' + rupees(b.baseDel) + "</s> FREE" : b.deliveryCharge ? rupees(b.deliveryCharge) : "FREE"}</span></div>
+    ${b.packingCharge ? `<div class="bill-row"><span>Packing</span><span>${rupees(b.packingCharge)}</span></div>` : ""}
+    ${b.tax ? `<div class="bill-row"><span>GST (${Number(s.taxPercent)}%)</span><span>${rupees(b.tax)}</span></div>` : ""}
+    ${b.discount ? `<div class="bill-row save"><span>Coupon ${esc(b.coupon.code)}</span><span>− ${rupees(b.discount)}</span></div>` : ""}
     <div class="bill-row total"><span>To pay</span><span>${rupees(b.total)}</span></div>
+    ${b.discount || (b.freeDel && b.baseDel) ? `<p class="hint-ok">🎉 Meeru ${rupees(b.discount + (b.freeDel ? b.baseDel : 0))} save chesaru!</p>` : ""}
+    ${!b.area ? `<p class="err" style="margin:8px 0 0">Delivery area select cheyandi — area batti delivery charge vasthundhi.</p>` : ""}
     ${freeGap > 0 ? `<p class="hint-ok">${rupees(freeGap)} inka add chesthe delivery FREE!</p>` : ""}
     ${short ? `<p class="err" style="margin:8px 0 0">Minimum order ${rupees(s.minOrder)}. Inka ${rupees(short)} add cheyandi.</p>` : ""}`;
+}
+
+function codBlock(b) {
+  const s = S.settings;
+  if (!s.codEnabled) return "Ippudu cash on delivery ledhu. Online payment twaralo vasthundhi.";
+  if (s.codLimit > 0 && b.total > s.codLimit) return `Cash on delivery ${rupees(s.codLimit)} varaku maatrame. Konni items thagginchandi.`;
+  return "";
+}
+
+function paintPay() {
+  const el = document.getElementById("pay-box");
+  if (!el) return;
+  const b = bill();
+  const block = codBlock(b);
+  el.innerHTML = `
+    <div class="pay-opt ${block ? "off" : "on"}" ${block ? 'aria-disabled="true"' : ""}>${icon("cash")}<div><strong>Cash on delivery</strong><div class="muted" style="margin:0;font-size:13px">${esc(block || "Delivery appudu cash / UPI ivvandi")}</div></div></div>
+    <div class="pay-opt off" aria-disabled="true">${icon("card")}<div><strong>Online payment (UPI / Card)</strong><div class="muted" style="margin:0;font-size:13px">Twaralo vasthundhi</div></div></div>`;
 }
 
 function checkoutProblem() {
@@ -786,34 +1053,116 @@ function checkoutProblem() {
   if (!b.lines.length) return "Cart khaali ga undhi.";
   if (s.acceptingOrders === false) return s.closedMessage;
   if (!r) return "Restaurant dorakaledhu.";
-  if (!isOpenNow(r)) return `${r.name} ippudu closed. ${r.isOpen === false ? "" : to12h(r.openTime) + " tarvatha try cheyandi."}`;
+  if (r.isOpen === false) return `${r.name} ivvala closed.`;
+  if (s.slotsEnabled) {
+    if (!slotsFor(r).length) return `${r.name} ki ippudu delivery slots levu. ${slotHint()}`;
+    const sl = curSlot();
+    if (!sl) return "Delivery time (slot) select cheyandi.";
+    if (slotFull(sl)) return "Ee slot full ayyindhi. Vere slot select cheyandi.";
+  } else if (!isOpenNow(r)) return `${r.name} ippudu closed. ${to12h(r.openTime)} tarvatha try cheyandi.`;
   if (b.lines.some((l) => l.available === false)) return "Out of stock items cart nunchi teeseyandi.";
   if (s.minOrder > 0 && b.itemTotal < s.minOrder) return `Minimum order ${rupees(s.minOrder)}.`;
-  if (s.codLimit > 0 && b.total > s.codLimit) return `Cash on delivery limit ${rupees(s.codLimit)}. Konni items thagginchandi.`;
-  return "";
+  if (CO.coupon && !b.coupon) return "Coupon apply avvaledhu — Remove nokki order cheyandi.";
+  return codBlock(b);
 }
 
 function bindCheckout() {
   const form = document.getElementById("co-form");
   if (!form) return;
   const $ = (id) => document.getElementById(id);
+  const err = (m) => { $("co-err").textContent = m || ""; };
+  const repaintMoney = () => { paintCoupons(); paintBill(); paintPay(); };
+
+  $("slot-list").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-slot]");
+    if (!b || b.disabled) return;
+    CO.slotId = b.dataset.slot;
+    paintSlots();
+  });
+
+  $("addr-list").addEventListener("change", (e) => {
+    if (e.target.name !== "addr") return;
+    CO.addrId = e.target.value;
+    paintAddrList();
+    repaintMoney();
+  });
+  $("addr-list").addEventListener("click", (e) => {
+    if (!e.target.closest("#addr-add")) return;
+    CO.adding = true;
+    paintAddrList();
+    repaintMoney();
+    $("na-area").focus();
+  });
+  $("na-back").addEventListener("click", () => { CO.adding = false; paintAddrList(); repaintMoney(); });
+  $("na-lbl").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-lbl]");
+    if (!b) return;
+    CO.na.label = b.dataset.lbl;
+    $("na-lbl").querySelectorAll("[data-lbl]").forEach((x) => x.classList.toggle("on", x === b));
+  });
+  $("na-area").addEventListener("change", (e) => { CO.na.area = e.target.value; repaintMoney(); });
+  $("na-addr").addEventListener("input", (e) => { CO.na.address = e.target.value; });
+  $("na-land").addEventListener("input", (e) => { CO.na.landmark = e.target.value; });
+  $("na-save").addEventListener("change", (e) => { CO.save = e.target.checked; });
+  if (CO.na.lat != null) $("na-gps-msg").innerHTML = `<span class="hint-ok">📍 Location added ✓</span>`;
+  $("na-gps").addEventListener("click", () => {
+    const m = $("na-gps-msg");
+    if (!navigator.geolocation) { m.textContent = "Ee phone lo GPS support ledhu."; return; }
+    m.textContent = "Location teesukuntunnam…";
+    navigator.geolocation.getCurrentPosition((pos) => {
+      CO.na.lat = Number(pos.coords.latitude.toFixed(6));
+      CO.na.lng = Number(pos.coords.longitude.toFixed(6));
+      CO.na.acc = Math.round(pos.coords.accuracy || 0);
+      m.innerHTML = `<span class="hint-ok">📍 Location added ✓${CO.na.acc ? ` (~${CO.na.acc} m)` : ""}</span> Delivery partner ki exact map vasthundhi.`;
+    }, () => {
+      m.textContent = "Location permission ivvaledhu. Phone lo Location ON chesi malli try cheyandi (leka address type cheste chalu).";
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  });
+
+  const applyCode = (code) => {
+    code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!code) return;
+    const c = S.coupons.find((x) => x.code === code);
+    if (!c) { $("cp-msg").innerHTML = `<p class="err" style="margin:0">"${esc(code)}" coupon ledhu.</p>`; return; }
+    CO.coupon = code;
+    $("cp-in").value = "";
+    repaintMoney();
+    const e = couponError(c, cartLines().reduce((a, l) => a + l.price * l.qty, 0));
+    toast(e ? e : `${code} applied 🎉`, e ? "bad" : "ok");
+  };
+  $("cp-in").addEventListener("input", (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 15); });
+  $("cp-in").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyCode(e.target.value); } });
+  $("cp-apply").addEventListener("click", () => applyCode($("cp-in").value));
+  $("co-coupon").addEventListener("click", (e) => {
+    const a = e.target.closest("[data-cp]");
+    if (a) return applyCode(a.dataset.cp);
+    if (e.target.closest("[data-cp-remove]")) { CO.coupon = ""; repaintMoney(); }
+  });
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const err = (m) => { $("co-err").textContent = m || ""; };
     err("");
     const name = $("co-name").value.trim();
-    const address = $("co-addr").value.trim();
-    const landmark = $("co-land").value.trim();
     const note = $("co-note").value.trim();
     const problem = checkoutProblem();
     if (problem) return err(problem);
     if (name.length < 2) return err("Mee peru type cheyandi.");
-    if (address.length < 6) return err("Delivery address poorthiga ivvandi.");
 
-    // Login lekapothe: details save chesi, login ki pampisthamu, malli ikkadike vasthamu
+    let addr;
+    if (CO.adding || !addresses().length) {
+      addr = { id: "a" + Date.now().toString(36), label: CO.na.label, area: CO.na.area, address: CO.na.address.trim(), landmark: CO.na.landmark.trim(), lat: CO.na.lat, lng: CO.na.lng };
+      if (!addr.area) return err("Delivery area select cheyandi.");
+      if (addr.address.length < 6) return err("House / street address poorthiga ivvandi.");
+    } else {
+      addr = { ...selAddr() };
+      addr.area = addr.area || myArea();
+      if (!addr.area || !findArea(addr.area)) return err("Ee address ki area ledhu. \"+ New address\" tho area select chesi add cheyandi.");
+    }
+
+    // Login lekapothe: details gurthupetti login ki → malli cart ki
     if (!S.user) {
-      pendingDetails = { name, address, landmark };
-      S.profile = { ...(S.profile || {}), ...pendingDetails };
+      pendingDetails = { name };
+      S.profile = { ...(S.profile || {}), name };
       toast("Order pettadaniki login avvandi");
       location.hash = "#/login/cart";
       return;
@@ -822,19 +1171,38 @@ function bindCheckout() {
     const btn = $("co-place");
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner spinner-sm" aria-hidden="true"></span> Placing order…';
+    const done = () => { btn.disabled = false; btn.textContent = "Place order"; };
     try {
-      const b = bill();
       const r = S.restaurants.find((x) => x.id === cart.rid);
+      const sl = S.settings.slotsEnabled ? curSlot() : null;
+      if (sl && sl.max > 0) {
+        await loadSlotCounts([sl], true);
+        if (slotFull(sl)) { done(); return err("Sorry, ee slot ippude full ayyindhi. Vere slot select cheyandi."); }
+      }
+      const b = bill();
+      const again = checkoutProblem();
+      if (again) { done(); return err(again); }
       const phone = phoneOf(S.user);
-      await setDoc(doc(db, "users", S.user.uid), { name, phone, address, landmark, updatedAt: serverTimestamp() }, { merge: true });
-      S.profile = { ...(S.profile || {}), name, phone, address, landmark };
+
+      // Address book update (max 6)
+      let list = addresses().filter((a) => a.id !== addr.id);
+      if (CO.adding || !addresses().length) { if (CO.save) list = [addr, ...list]; }
+      else list = [addr, ...list];
+      list = list.slice(0, 6).map((a) => ({ id: a.id, label: a.label || "Home", area: a.area || "", address: a.address || "", landmark: a.landmark || "", lat: a.lat ?? null, lng: a.lng ?? null }));
+      const prof = { name, phone, addresses: list, defaultAddr: (CO.adding && !CO.save) ? ((S.profile || {}).defaultAddr || "") : addr.id, updatedAt: serverTimestamp() };
+      await setDoc(doc(db, "users", S.user.uid), prof, { merge: true });
+      S.profile = { ...(S.profile || {}), ...prof };
+
       const ref = await addDoc(collection(db, "orders"), {
         orderNo: orderNo(),
         uid: S.user.uid,
         phone,
         customerName: name,
-        address,
-        landmark,
+        address: addr.address,
+        landmark: addr.landmark || "",
+        area: b.area ? b.area.name : addr.area,
+        areaKm: b.area ? Number(b.area.km || 0) : 0,
+        location: addr.lat != null ? { lat: addr.lat, lng: addr.lng } : null,
         note,
         restaurantId: r.id,
         restaurantName: r.name,
@@ -842,21 +1210,33 @@ function bindCheckout() {
         items: b.lines.map((l) => ({ id: l.id, name: l.name, price: l.price, qty: l.qty, veg: !!l.veg })),
         itemTotal: b.itemTotal,
         deliveryCharge: b.deliveryCharge,
+        packingCharge: b.packingCharge,
+        tax: b.tax,
+        discount: b.discount,
+        couponCode: b.coupon ? b.coupon.code : "",
         total: b.total,
+        slot: sl ? { key: sl.key, label: sl.label, date: sl.date, delFrom: sl.delFrom, delTo: sl.delTo } : null,
         paymentMethod: "cod",
         paymentStatus: "pending",
         status: "placed",
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
+      if (sl && sl.max > 0) {
+        try { await setDoc(doc(db, "slotCounts", sl.id), { count: increment(1), updatedAt: serverTimestamp() }, { merge: true }); } catch (_) { /* count matrame, order ki problem ledhu */ }
+        S.slotCounts[sl.id] = (S.slotCounts[sl.id] || 0) + 1;
+      }
       clearCart();
+      CO.coupon = "";
+      CO.adding = false;
+      CO.addrId = addr.id;
+      CO.na = { label: "Home", area: "", address: "", landmark: "", lat: null, lng: null, acc: 0 };
       toast("Order placed! 🎉");
       location.hash = "#/order/" + ref.id;
     } catch (ex) {
       console.error(ex);
-      err("Order save avvaledhu: " + (ex.code === "permission-denied" ? "permission ledhu (Firestore rules Publish chesara?)" : ex.code || ex.message));
-      btn.disabled = false;
-      btn.textContent = "Place order";
+      err("Order save avvaledhu: " + (ex.code === "permission-denied" ? "permission ledhu (kotha Firestore rules Publish chesara?)" : ex.code || ex.message));
+      done();
     }
   });
 }
@@ -866,6 +1246,25 @@ function orderNo() {
   const d = new Date();
   return `${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${Math.floor(1000 + Math.random() * 9000)}`;
 }
+
+// Reorder: patha order items malli cart lo
+function reorder(o) {
+  const got = (o.items || []).map((i) => ({ it: S.items.find((x) => x.id === i.id && x.rid === o.restaurantId && x.available !== false), qty: i.qty })).filter((x) => x.it);
+  if (!got.length) { toast("Ee items ippudu available levu", "bad"); return; }
+  if (cartCount() && cart.rid !== o.restaurantId && !window.confirm("Cart lo vere restaurant items unnayi. Avi teesesi ee order malli pettala?")) return;
+  cart = { rid: o.restaurantId, items: {} };
+  got.forEach((x) => { cart.items[x.it.id] = Math.min(x.qty, 20); });
+  saveCart();
+  toast(got.length < (o.items || []).length ? "Konni items ippudu levu — migathavi cart lo pettam" : "Cart lo pettam ✓");
+  location.hash = "#/cart";
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-reorder]");
+  if (!b) return;
+  e.preventDefault();
+  const o = S.orders.find((x) => x.id === b.dataset.reorder);
+  if (o) reorder(o);
+});
 
 // ---------------------------------------------------------------------
 // ORDER TRACKING
@@ -918,16 +1317,30 @@ function renderTrack(el, id) {
   });
 }
 
+function billRowsHTML(o) {
+  return `
+    ${(o.items || []).map((i) => `<div class="bill-row"><span><span class="veg-mark ${i.veg ? "" : "nonveg"}" style="display:inline-flex;vertical-align:-2px;margin-right:6px"></span>${esc(i.name)} × ${i.qty}</span><span>${rupees(i.price * i.qty)}</span></div>`).join("")}
+    <div class="bill-row"><span>Item total</span><span>${rupees(o.itemTotal)}</span></div>
+    <div class="bill-row"><span>Delivery${o.area ? ` (${esc(o.area)})` : ""}</span><span>${o.deliveryCharge ? rupees(o.deliveryCharge) : "FREE"}</span></div>
+    ${o.packingCharge ? `<div class="bill-row"><span>Packing</span><span>${rupees(o.packingCharge)}</span></div>` : ""}
+    ${o.tax ? `<div class="bill-row"><span>GST</span><span>${rupees(o.tax)}</span></div>` : ""}
+    ${o.discount ? `<div class="bill-row save"><span>Coupon ${esc(o.couponCode || "")}</span><span>− ${rupees(o.discount)}</span></div>` : ""}
+    ${!o.discount && o.couponCode ? `<div class="bill-row save"><span>Coupon ${esc(o.couponCode)}</span><span>Free delivery</span></div>` : ""}
+    <div class="bill-row total"><span>${o.paymentMethod === "cod" ? "Cash on delivery" : "Paid online"}</span><span>${rupees(o.total)}</span></div>`;
+}
+
 function paintTrack(box, o) {
   const st = STATUS[o.status] || { title: o.status, sub: "" };
   const bad = o.status === "rejected" || o.status === "cancelled";
+  const live = ACTIVE.includes(o.status);
   const support = S.settings.supportPhone;
   box.innerHTML = `
   <div class="stack">
     <section class="card ${bad ? "" : "card-dark"} rise">
-      ${bad ? "" : `<p class="muted" style="margin:0"><span class="live-dot"></span>&nbsp; Live · #${esc(o.orderNo || "")}</p>`}
+      <p class="muted" style="margin:0">${live ? '<span class="live-dot"></span>&nbsp; Live · ' : ""}#${esc(o.orderNo || "")}</p>
       <h2 class="h1" style="margin:6px 0 2px">${esc(st.title)}</h2>
       <p class="muted" style="margin:0">${esc(st.sub)}</p>
+      ${o.slot && live ? `<p class="slot-line">🕒 Delivery: ${esc(slotText(o.slot))}</p>` : ""}
       ${o.prepMins && ["accepted", "cooking"].includes(o.status) ? `<p class="muted" style="margin:6px 0 0">⏱ Approx ${Number(o.prepMins)} min lo food ready</p>` : ""}
       ${o.rejectReason || o.cancelReason ? `<p class="muted" style="margin:6px 0 0">Reason: ${esc(o.rejectReason || o.cancelReason)}</p>` : ""}
       ${bad ? "" : progressHTML(o.status, true)}
@@ -935,9 +1348,7 @@ function paintTrack(box, o) {
 
     <section class="card rise d1">
       <div class="h3">${esc(o.restaurantName)}</div>
-      ${o.items.map((i) => `<div class="bill-row"><span><span class="veg-mark ${i.veg ? "" : "nonveg"}" style="display:inline-flex;vertical-align:-2px;margin-right:6px"></span>${esc(i.name)} × ${i.qty}</span><span>${rupees(i.price * i.qty)}</span></div>`).join("")}
-      <div class="bill-row"><span>Delivery charge</span><span>${o.deliveryCharge ? rupees(o.deliveryCharge) : "FREE"}</span></div>
-      <div class="bill-row total"><span>${o.paymentMethod === "cod" ? "Cash on delivery" : "Paid"}</span><span>${rupees(o.total)}</span></div>
+      ${billRowsHTML(o)}
     </section>
 
     ${o.assignedName && ["ready", "picked_up"].includes(o.status) ? `
@@ -948,13 +1359,17 @@ function paintTrack(box, o) {
 
     <section class="card rise d2">
       <div class="h3">Delivery to</div>
-      <p class="muted" style="margin:0">${esc(o.customerName)} · ${esc(formatPhone(o.phone))}<br>${esc(o.address)}${o.landmark ? "<br>Landmark: " + esc(o.landmark) : ""}</p>
+      <p class="muted" style="margin:0">${esc(o.customerName)} · ${esc(formatPhone(o.phone))}<br>${o.area ? `<b>${esc(o.area)}</b> · ` : ""}${esc(o.address)}${o.landmark ? "<br>Landmark: " + esc(o.landmark) : ""}${o.location ? "<br>📍 GPS location ichharu" : ""}</p>
+      ${o.slot && !live ? `<p class="muted" style="margin:8px 0 0">Slot: ${esc(slotText(o.slot))}</p>` : ""}
       ${o.note ? `<p class="muted" style="margin:8px 0 0">Note: ${esc(o.note)}</p>` : ""}
     </section>
 
-    <div class="row gap">
+    ${o.status === "placed" ? `<p class="muted" style="margin:0;font-size:13px">Restaurant accept cheyakamundhu maatrame cancel cheyochu.</p>` : ""}
+    <div class="row gap" style="flex-wrap:wrap">
       ${support ? `<a class="btn btn-ghost" href="tel:${esc(support)}">${icon("phone")} Help / Call</a>` : ""}
       ${o.status === "placed" ? `<button id="cancel-order" class="btn btn-danger" type="button">Cancel order</button>` : ""}
+      ${bad ? "" : `<a class="btn btn-ghost" href="#/bill/${esc(o.id)}">🧾 Bill</a>`}
+      ${live ? "" : `<button class="btn btn-primary" type="button" data-reorder="${esc(o.id)}">🔁 Reorder</button>`}
       <a class="btn btn-ghost" href="#/">Home</a>
     </div>
   </div>`;
@@ -971,6 +1386,40 @@ function paintTrack(box, o) {
 }
 
 // ---------------------------------------------------------------------
+// BILL / INVOICE (print → "Save as PDF")
+// ---------------------------------------------------------------------
+function renderBillPage(el, id) {
+  const o = S.orders.find((x) => x.id === id);
+  if (!o) {
+    el.innerHTML = `<div class="c-pad">${S.user ? loadingHTML("Bill load avuthondhi…") : `<div class="soon">Bill chudadaniki login avvandi.</div>`}</div>`;
+    return;
+  }
+  const when = o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+  el.innerHTML = `
+  <header class="c-head no-print"><div class="row" style="gap:10px"><a class="icon-btn" href="#/order/${esc(o.id)}" aria-label="Back">${icon("back")}</a><h1 class="h2" style="margin:0">Bill</h1></div></header>
+  <div class="c-pad stack">
+    <article class="card invoice rise">
+      <div class="inv-head">
+        <img src="logo.png" alt="KNGR Foods" width="64" height="64">
+        <div><div class="brand"><span>KNGR</span> <span class="brand-k">Foods</span></div>
+        <div class="muted" style="margin:0;font-size:12px">Kashinagar, Odisha${S.settings.supportPhone ? " · " + esc(formatPhone(S.settings.supportPhone)) : ""}</div></div>
+      </div>
+      <div class="inv-meta">
+        <div><small>Bill no</small><b>#${esc(o.orderNo || "")}</b></div>
+        <div><small>Date</small><b>${esc(when)}</b></div>
+        <div><small>Restaurant</small><b>${esc(o.restaurantName)}</b></div>
+        <div><small>Status</small><b>${esc((STATUS[o.status] || {}).title || o.status)}</b></div>
+      </div>
+      <div class="inv-to"><small>Bill to</small><br><b>${esc(o.customerName)}</b> · ${esc(formatPhone(o.phone))}<br>${o.area ? esc(o.area) + " · " : ""}${esc(o.address)}${o.landmark ? ", " + esc(o.landmark) : ""}${o.slot ? `<br>Slot: ${esc(slotText(o.slot))}` : ""}</div>
+      ${billRowsHTML(o)}
+      <p class="muted" style="margin:12px 0 0;font-size:12px;text-align:center">Thank you for ordering with KNGR Foods! 🙏</p>
+    </article>
+    <button class="btn btn-primary btn-block no-print" type="button" onclick="window.print()">🖨 Print / Save as PDF</button>
+    <p class="muted no-print" style="margin:0;font-size:12px">Phone lo: Print → "Save as PDF" select chesthe PDF ga save avuthundhi.</p>
+  </div>`;
+}
+
+// ---------------------------------------------------------------------
 // MY ORDERS
 // ---------------------------------------------------------------------
 function renderOrders(el) {
@@ -984,24 +1433,32 @@ function renderOrders(el) {
         const st = STATUS[o.status] || { title: o.status };
         const when = o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "ippude";
         return `
-        <a class="card hover rise" style="text-decoration:none;color:inherit;animation-delay:${Math.min(n, 6) * 0.05}s" href="#/order/${esc(o.id)}">
-          <div class="row" style="justify-content:space-between;gap:10px">
-            <div><div class="h3" style="margin:0">${esc(o.restaurantName)}</div>
-            <div class="muted" style="margin:0;font-size:13px">#${esc(o.orderNo || "")} · ${esc(when)}</div></div>
-            <span class="badge ${active ? "badge-restaurant" : o.status === "delivered" ? "badge-delivery" : "badge-off"}">${active ? "● " : ""}${esc(st.title)}</span>
+        <div class="card hover rise o-item" style="animation-delay:${Math.min(n, 6) * 0.05}s">
+          <a class="o-link" href="#/order/${esc(o.id)}">
+            <div class="row" style="justify-content:space-between;gap:10px">
+              <div><div class="h3" style="margin:0">${esc(o.restaurantName)}</div>
+              <div class="muted" style="margin:0;font-size:13px">#${esc(o.orderNo || "")} · ${esc(when)}</div></div>
+              <span class="badge ${active ? "badge-restaurant" : o.status === "delivered" ? "badge-delivery" : "badge-off"}">${active ? "● " : ""}${esc(st.title)}</span>
+            </div>
+            <p class="muted" style="margin:8px 0 0">${esc(o.items.map((i) => `${i.name} × ${i.qty}`).join(", "))}</p>
+            ${o.slot && active ? `<p class="muted" style="margin:4px 0 0;font-size:13px">🕒 ${esc(slotText(o.slot))}</p>` : ""}
+          </a>
+          <div class="row" style="justify-content:space-between;margin-top:6px">
+            <span class="price">${rupees(o.total)}</span>
+            ${active ? "" : `<button class="btn btn-ghost btn-sm" type="button" data-reorder="${esc(o.id)}">🔁 Reorder</button>`}
           </div>
-          <p class="muted" style="margin:8px 0 0">${esc(o.items.map((i) => `${i.name} × ${i.qty}`).join(", "))}</p>
-          <div class="price" style="margin-top:4px">${rupees(o.total)}</div>
-        </a>`;
+        </div>`;
       }).join("")}
   </div>`;
 }
 
 // ---------------------------------------------------------------------
-// PROFILE
+// PROFILE (R3: saved addresses)
 // ---------------------------------------------------------------------
 function renderProfile(el) {
   const p = S.profile || {};
+  const list = addresses();
+  const areas = S.home.areas || [];
   el.innerHTML = `
   <header class="c-head"><h1 class="h2" style="margin:0">Profile</h1></header>
   <div class="c-pad stack">
@@ -1012,33 +1469,84 @@ function renderProfile(el) {
       <p class="muted" style="margin:0">${esc(formatPhone(phoneOf(S.user)))}</p>
     </section>
     <form id="pf" class="card stack rise d1" novalidate>
-      <h2 class="h3">Saved details</h2>
       <label class="label" for="pf-name">Peru</label>
       <input id="pf-name" class="input" maxlength="40" value="${esc(p.name || "")}">
-      <label class="label" for="pf-addr">Address</label>
-      <textarea id="pf-addr" class="input" rows="2" maxlength="160" style="padding-top:12px;min-height:72px">${esc(p.address || "")}</textarea>
-      <label class="label" for="pf-land">Landmark</label>
-      <input id="pf-land" class="input" maxlength="60" value="${esc(p.landmark || "")}">
-      <button class="btn btn-primary btn-block" type="submit">Save</button>
+      <button class="btn btn-primary btn-block" type="submit">Save name</button>
     </form>
+    <section class="card stack rise d2">
+      <h2 class="h3">Saved addresses</h2>
+      <div id="pf-addrs" class="stack" style="gap:8px">
+        ${list.length ? list.map((a) => `
+          <div class="addr-opt ${a.id === (p.defaultAddr || list[0].id) ? "on" : ""}">
+            <span class="meta">
+              <b>${a.label === "Work" ? "💼" : a.label === "Other" ? "📌" : "🏠"} ${esc(a.label || "Home")}${a.area ? " · " + esc(a.area) : ""}${a.id === (p.defaultAddr || list[0].id) ? ' <span class="badge">Default</span>' : ""}</b>
+              <small>${esc(a.address)}${a.landmark ? ", " + esc(a.landmark) : ""}</small>
+            </span>
+            <span class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">
+              ${a.id === (p.defaultAddr || list[0].id) ? "" : `<button class="btn btn-ghost btn-sm" type="button" data-def="${esc(a.id)}">Default</button>`}
+              <button class="btn btn-danger btn-sm" type="button" data-rm="${esc(a.id)}">Delete</button>
+            </span>
+          </div>`).join("") : `<p class="muted" style="margin:0">Inka address levu.</p>`}
+      </div>
+      <details class="more">
+        <summary>+ Kotha address add cheyi</summary>
+        <div class="stack" style="margin-top:8px">
+          <label class="label" for="pa-lbl">Type</label>
+          <select id="pa-lbl" class="input"><option>Home</option><option>Work</option><option>Other</option></select>
+          <label class="label" for="pa-area">Area</label>
+          <select id="pa-area" class="input"><option value="">— Area —</option>${areas.map((a) => `<option value="${esc(a.name)}">${esc(a.name)}</option>`).join("")}</select>
+          <label class="label" for="pa-addr">House / street</label>
+          <textarea id="pa-addr" class="input" rows="2" maxlength="160" style="padding-top:12px;min-height:72px"></textarea>
+          <label class="label" for="pa-land">Landmark</label>
+          <input id="pa-land" class="input" maxlength="60">
+          <button id="pa-add" class="btn btn-primary btn-block" type="button">Add address</button>
+        </div>
+      </details>
+    </section>
     <button id="pf-out" class="btn btn-ghost btn-block" type="button">Logout</button>`}
     ${S.settings.supportPhone ? `<a class="btn btn-ghost btn-block" href="tel:${esc(S.settings.supportPhone)}">${icon("phone")} KNGR Foods support</a>` : ""}
   </div>`;
-  const f = document.getElementById("pf");
-  if (f) f.addEventListener("submit", async (e) => {
+  if (!S.user) return;
+
+  const saveProfile = async (extra, msg) => {
+    const data = { name: (S.profile || {}).name || "", phone: phoneOf(S.user), ...extra, updatedAt: serverTimestamp() };
+    try {
+      await setDoc(doc(db, "users", S.user.uid), data, { merge: true });
+      S.profile = { ...(S.profile || {}), ...data };
+      toast(msg || "Saved ✓");
+      render();
+    } catch (ex) { toast("Save avvaledhu: " + (ex.code || ex.message), "bad"); }
+  };
+  const clean = (arr) => arr.map((a) => ({ id: a.id, label: a.label || "Home", area: a.area || "", address: a.address || "", landmark: a.landmark || "", lat: a.lat ?? null, lng: a.lng ?? null }));
+
+  document.getElementById("pf").addEventListener("submit", (e) => {
     e.preventDefault();
     const name = document.getElementById("pf-name").value.trim();
     if (name.length < 2) return toast("Peru type cheyandi", "bad");
-    const data = { name, phone: phoneOf(S.user), address: document.getElementById("pf-addr").value.trim(), landmark: document.getElementById("pf-land").value.trim(), updatedAt: serverTimestamp() };
-    try {
-      await setDoc(doc(db, "users", S.user.uid), data, { merge: true });
-      S.profile = { ...p, ...data };
-      toast("Saved ✓");
-      render();
-    } catch (ex) { toast("Save avvaledhu: " + (ex.code || ex.message), "bad"); }
+    saveProfile({ name });
   });
-  const out = document.getElementById("pf-out");
-  if (out) out.addEventListener("click", () => signOut(auth));
+  document.getElementById("pf-addrs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-def],[data-rm]");
+    if (!b) return;
+    if (b.dataset.def) return saveProfile({ addresses: clean(list), defaultAddr: b.dataset.def }, "Default address marchamu ✓");
+    if (!window.confirm("Ee address delete cheyala?")) return;
+    const rest = clean(list.filter((a) => a.id !== b.dataset.rm));
+    saveProfile({ addresses: rest, defaultAddr: rest[0] ? rest[0].id : "", address: "", landmark: "" }, "Address deleted");
+  });
+  document.getElementById("pa-add").addEventListener("click", () => {
+    const a = {
+      id: "a" + Date.now().toString(36),
+      label: document.getElementById("pa-lbl").value,
+      area: document.getElementById("pa-area").value,
+      address: document.getElementById("pa-addr").value.trim(),
+      landmark: document.getElementById("pa-land").value.trim(),
+      lat: null, lng: null
+    };
+    if (!a.area) return toast("Area select cheyandi", "bad");
+    if (a.address.length < 6) return toast("Address poorthiga ivvandi", "bad");
+    saveProfile({ addresses: clean([...list, a]).slice(-6), defaultAddr: p.defaultAddr || a.id }, "Address added ✓");
+  });
+  document.getElementById("pf-out").addEventListener("click", () => signOut(auth));
 }
 
 // ---------------------------------------------------------------------

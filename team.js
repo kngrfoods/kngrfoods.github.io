@@ -7,7 +7,7 @@ import { db, OWNERS } from "./firebase.js";
 import {
   collection, doc, updateDoc, onSnapshot, query, where, serverTimestamp, Timestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { esc, topbarHTML, toast, rupees, formatPhone } from "./ui.js";
+import { esc, topbarHTML, toast, rupees, formatPhone, slotText } from "./ui.js";
 
 const root = document.getElementById("app");
 let me = null;
@@ -262,6 +262,7 @@ function ago(o) {
 }
 
 function mapsLink(o) {
+  if (o.location && typeof o.location.lat === "number") return `https://www.google.com/maps/search/?api=1&query=${o.location.lat},${o.location.lng}`;
   return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(`${o.address}${o.landmark ? ", " + o.landmark : ""}, Kashinagar, Odisha`);
 }
 
@@ -329,6 +330,7 @@ function cardHTML(o) {
     <header class="o-top">
       <div>
         <div class="o-no">#${esc(o.orderNo || "")} <span class="badge badge-${o.status === "placed" ? "restaurant" : DONE.includes(o.status) ? (o.status === "delivered" ? "delivery" : "off") : "team"}">${esc(LABEL[o.status] || o.status)}</span></div>
+        ${o.slot ? `<div class="o-slot">🕒 ${esc(slotText(o.slot))}</div>` : ""}
         <div class="muted" style="margin:0;font-size:12px">${esc(when)} · ${esc(ago(o))}${o.prepMins && ["accepted", "cooking"].includes(o.status) ? ` · prep ${o.prepMins} min` : ""}</div>
       </div>
       <div class="o-total">${rupees(o.total)}<small>${o.paymentMethod === "cod" ? "COD" : "Paid"}</small></div>
@@ -340,7 +342,8 @@ function cardHTML(o) {
         ${o.restaurantPhone ? `<a class="btn btn-ghost btn-sm" href="tel:${esc(o.restaurantPhone)}">📞 Restaurant</a>` : ""}
       </div>
       <ul class="o-items">${(o.items || []).map((i) => `<li><span class="veg-mark ${i.veg ? "" : "nonveg"}"></span>${esc(i.name)} <b>× ${i.qty}</b></li>`).join("")}</ul>
-      <div class="muted" style="margin:0;font-size:12px">${n} items · item total ${rupees(o.itemTotal)} + delivery ${rupees(o.deliveryCharge)}</div>
+      <div class="muted" style="margin:0;font-size:12px">${n} items · item total ${rupees(o.itemTotal)} + delivery ${rupees(o.deliveryCharge)}${o.packingCharge ? ` + packing ${rupees(o.packingCharge)}` : ""}${o.tax ? ` + tax ${rupees(o.tax)}` : ""}${o.discount ? ` − discount ${rupees(o.discount)}` : ""}</div>
+      ${o.couponCode ? `<div class="muted" style="margin:0;font-size:12px">🏷 Coupon <b>${esc(o.couponCode)}</b></div>` : ""}
       ${o.note ? `<div class="o-note">Note: ${esc(o.note)}</div>` : ""}
     </div>
 
@@ -349,8 +352,9 @@ function cardHTML(o) {
         <strong>${esc(o.customerName)}</strong>
         <a class="btn btn-ghost btn-sm" href="tel:${esc(o.phone)}">📞 ${esc(formatPhone(o.phone))}</a>
       </div>
+      ${o.area ? `<div><span class="badge">📍 ${esc(o.area)}</span></div>` : ""}
       <div class="muted" style="margin:0">${esc(o.address)}${o.landmark ? " · " + esc(o.landmark) : ""}</div>
-      <a class="o-map" href="${mapsLink(o)}" target="_blank" rel="noopener">📍 Map lo chudandi</a>
+      <a class="o-map" href="${mapsLink(o)}" target="_blank" rel="noopener">📍 ${o.location ? "Exact location (GPS) map lo" : "Map lo chudandi"}</a>
       ${o.assignedName ? `<div class="muted" style="margin:0;font-size:13px">🛵 Delivery: <b>${esc(o.assignedName)}</b></div>` : ""}
       ${o.rejectReason || o.cancelReason ? `<div class="o-note bad">${esc(o.rejectReason || o.cancelReason)}</div>` : ""}
     </div>

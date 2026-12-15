@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// KNGR Foods — Firestore security rules (R1: staff Google login + device approval + PIN)
+// KNGR Foods — Firestore security rules (R3: + coupons, time slots, bill checks)
 // Ee text motham Firebase console → Firestore Database → Rules tab lo paste chesi "Publish" cheyandi.
 // Owner Gmail marchali ante kinda isOwner() lo + firebase.js lo OWNERS rendu chotla marchali.
 
@@ -129,6 +129,35 @@ service cloud.firestore {
       allow read: if true;
     }
 
+    // ---------- Orders helpers (R3) ----------
+    // Bill lekka sariga undali: total = items + delivery + packing + tax - discount
+    function billOK(d) {
+      return d.itemTotal is number && d.itemTotal > 0
+        && d.deliveryCharge is number && d.deliveryCharge >= 0 && d.deliveryCharge <= 200
+        && d.get('packingCharge', 0) is number && d.get('packingCharge', 0) >= 0
+        && d.get('tax', 0) is number && d.get('tax', 0) >= 0
+        && d.get('discount', 0) is number && d.get('discount', 0) >= 0
+        && d.get('discount', 0) <= d.itemTotal
+        && d.total == d.itemTotal + d.deliveryCharge + d.get('packingCharge', 0) + d.get('tax', 0) - d.get('discount', 0);
+    }
+
+    // Coupon vaadithe: aa coupon undali, ON lo undali, min order sari undali
+    function couponOK(d) {
+      return d.get('couponCode', '') == ''
+        ? d.get('discount', 0) == 0
+        : (exists(/databases/$(database)/documents/coupons/$(d.couponCode))
+           && get(/databases/$(database)/documents/coupons/$(d.couponCode)).data.active == true
+           && d.itemTotal >= get(/databases/$(database)/documents/coupons/$(d.couponCode)).data.get('minOrder', 0));
+    }
+
+    // Admin COD OFF chesthe / limit dhaatithe order raadhu
+    function codOK(d) {
+      return !exists(/databases/$(database)/documents/settings/app)
+        || (get(/databases/$(database)/documents/settings/app).data.get('codEnabled', true) == true
+            && (get(/databases/$(database)/documents/settings/app).data.get('codLimit', 0) == 0
+                || d.total <= get(/databases/$(database)/documents/settings/app).data.get('codLimit', 0)));
+    }
+
     // ---------- Orders (Part 2) ----------
     match /orders/{orderId} {
       // Customer thana orders maatrame; team andari orders chudochu
@@ -136,7 +165,7 @@ service cloud.firestore {
         || isTeam()
         || (isStaff('delivery') && resource.data.assignedTo == myEmail()));
 
-      // Customer kotha order (Phase 1: COD maatrame)
+      // Customer kotha order (COD maatrame — online payment R8 lo)
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.phone == myPhone()
@@ -147,6 +176,9 @@ service cloud.firestore {
         && request.resource.data.items.size() <= 30
         && request.resource.data.total is number
         && request.resource.data.total > 0
+        && billOK(request.resource.data)
+        && couponOK(request.resource.data)
+        && codOK(request.resource.data)
         && exists(/databases/$(database)/documents/restaurants/$(request.resource.data.restaurantId));
 
       // Team status marchagaladu; delivery person thana order ni Picked/Delivered maatrame;
@@ -163,6 +195,25 @@ service cloud.firestore {
             && request.resource.data.status == 'cancelled'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledBy', 'updatedAt']));
 
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Coupons (R3) — andaru chudochu, Admin maatrame marchagaladu ----------
+    match /coupons/{code} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------- Slot counts (R3) — prathi order ki +1 maatrame ----------
+    match /slotCounts/{slotId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['count', 'updatedAt'])
+        && request.resource.data.count == 1;
+      allow update: if isTeam()
+        || (signedIn()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count', 'updatedAt'])
+            && request.resource.data.count == resource.data.count + 1);
       allow delete: if isAdmin();
     }
 
