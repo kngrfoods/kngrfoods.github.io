@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// KNGR Foods — Firestore security rules (Part 0 + Part 1)
+// KNGR Foods — Firestore security rules (Part 0 + 1 + 2)
 // Ee text motham Firebase console → Firestore Database → Rules tab lo paste chesi "Publish" cheyandi.
 // Owner number marchali ante kinda isOwner() lo + js/firebase.js lo rendu chotla marchali.
 
@@ -85,6 +85,40 @@ service cloud.firestore {
       }
     }
 
-    // Migatha anni: default ga block (Part 2 lo orders rules add chestham)
+    // Customer app anni restaurants menu okkasari chaduvuthundhi (collection group)
+    match /{path=**}/menu/{itemId} {
+      allow read: if true;
+    }
+
+    // ---------- Orders (Part 2) ----------
+    match /orders/{orderId} {
+      // Customer thana orders maatrame; team andari orders chudochu
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isTeam());
+
+      // Customer kotha order (Phase 1: COD maatrame)
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.phone == myPhone()
+        && request.resource.data.status == 'placed'
+        && request.resource.data.paymentMethod == 'cod'
+        && request.resource.data.items is list
+        && request.resource.data.items.size() > 0
+        && request.resource.data.items.size() <= 30
+        && request.resource.data.total is number
+        && request.resource.data.total > 0
+        && exists(/databases/$(database)/documents/restaurants/$(request.resource.data.restaurantId));
+
+      // Team status marchagaladu; customer "placed" lo unnappude cancel cheyochu
+      allow update: if isTeam()
+        || (signedIn()
+            && resource.data.uid == request.auth.uid
+            && resource.data.status == 'placed'
+            && request.resource.data.status == 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledBy', 'updatedAt']));
+
+      allow delete: if isAdmin();
+    }
+
+    // Migatha anni: default ga block
   }
 }

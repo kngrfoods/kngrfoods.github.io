@@ -4,9 +4,9 @@
 import { startApp } from "./auth.js";
 import { db, OWNERS, OWNER_PHONES } from "./firebase.js";
 import {
-  collection, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, serverTimestamp
+  collection, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, where, serverTimestamp, Timestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { esc, topbarHTML, toast, ROLE_LABEL, isValidIndianMobile, formatPhone, isOpenNow } from "./ui.js";
+import { esc, topbarHTML, toast, ROLE_LABEL, isValidIndianMobile, formatPhone, isOpenNow, rupees } from "./ui.js";
 import { startRestaurants, renderRestaurants, getRestaurants } from "./admin-restaurants.js";
 import { renderSettings } from "./admin-settings.js";
 
@@ -25,6 +25,7 @@ startApp({
     renderShell();
     listenStaff();
     startRestaurants(() => { if (current === "dashboard") renderView(); });
+    listenTodayOrders();
   }
 });
 
@@ -77,11 +78,49 @@ function dashboardHTML() {
     <div class="card rise"><p class="muted">Restaurants</p><div class="stat">${rs.length}</div><p class="muted" style="margin:4px 0 0">${openNow} open now</p></div>
     <div class="card rise d1"><p class="muted">Team members</p><div class="stat" id="st-team">${count("team") + count("admin")}</div></div>
     <div class="card rise d2"><p class="muted">Delivery</p><div class="stat">${count("delivery")}</div></div>
-    <div class="card card-dark rise d3"><p class="muted"><span class="live-dot"></span>&nbsp; Ivvala orders</p><div class="stat">—</div><p class="muted" style="margin:4px 0 0">Part 2 tarvatha live</p></div>
+    <div class="card card-dark rise d3"><p class="muted"><span class="live-dot"></span>&nbsp; Ivvala orders</p><div class="stat">${todayOrders.length}</div>
+      <p class="muted" style="margin:4px 0 0">Sales ${rupees(todaySales())} · ${todayOrders.filter((o) => ACTIVE.includes(o.status)).length} active</p></div>
   </div>
-  <div class="soon rise d4" style="margin-top:14px">
-    <div class="h3">Live orders board</div>
-    <p class="muted" style="margin:6px 0 0">Orders start ayyaka ikkada realtime ga kanipisthayi (Part 2–3).</p>
+  <h2 class="h3" style="margin:18px 0 8px">Ivvalti orders (live)</h2>
+  <div class="list rise d4">${todayOrders.length ? todayOrders.slice(0, 15).map(orderRowHTML).join("") :
+    '<div class="soon">Ivvala inka orders raaledhu. Customer app lo test order pettandi.</div>'}</div>
+  <p class="muted" style="margin:10px 0 0">Orders status marchadam (Accept, Cooking, Delivered) Team panel lo Part 3 lo vasthundhi.</p>`;
+}
+
+// ---------- Ivvalti orders ----------
+const ACTIVE = ["placed", "accepted", "cooking", "ready", "picked_up"];
+const ST_LABEL = { placed: "New", accepted: "Accepted", cooking: "Cooking", ready: "Ready", picked_up: "On the way", delivered: "Delivered", rejected: "Rejected", cancelled: "Cancelled" };
+let todayOrders = [];
+const todaySales = () => todayOrders.filter((o) => !["rejected", "cancelled"].includes(o.status)).reduce((a, o) => a + Number(o.total || 0), 0);
+
+function listenTodayOrders() {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  onSnapshot(
+    query(collection(db, "orders"), where("createdAt", ">=", Timestamp.fromDate(start))),
+    (snap) => {
+      todayOrders = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      if (current === "dashboard") renderView();
+    },
+    (ex) => console.warn("orders:", ex.code)
+  );
+}
+
+function orderRowHTML(o) {
+  const t = o.createdAt?.toDate ? o.createdAt.toDate().toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "";
+  const cls = ACTIVE.includes(o.status) ? "badge-restaurant" : o.status === "delivered" ? "badge-delivery" : "badge-off";
+  return `
+  <div class="list-row">
+    <div class="meta">
+      <strong>#${esc(o.orderNo || "")} · ${esc(o.restaurantName)}</strong>
+      <span class="muted" style="margin:0">${esc(o.customerName)} · ${esc(formatPhone(o.phone))} · ${esc(t)}</span>
+      <span class="muted" style="margin:0">${esc((o.items || []).map((i) => i.name + " × " + i.qty).join(", "))}</span>
+    </div>
+    <div class="meta" style="align-items:flex-end">
+      <span class="badge ${cls}">${esc(ST_LABEL[o.status] || o.status)}</span>
+      <strong>${rupees(o.total)}</strong>
+    </div>
   </div>`;
 }
 

@@ -47,11 +47,25 @@ Kashinagar local restaurants nunchi food delivery app.
 3. `admin.html` → **Restaurants & Menu** tab → restaurant add → **Menu** → items add.
 4. **Settings** tab → delivery charge, minimum order, COD limit → Save.
 
+## Part 2 — Customer app (order cheyadam)
+
+1. `customer.js`, `admin.js`, `admin-restaurants.js`, `admin-settings.js`, `ui.js`, `style.css`, `firestore.rules`, `README.md` upload → Commit.
+2. Kotha `firestore.rules` ni Firebase → Firestore → Rules lo paste → **Publish**.
+3. Test: `kngrfoods.github.io` → restaurant → ADD → View cart → address → Place order → Order status page.
+4. Admin panel **Dashboard** lo aa order live ga kanipisthundhi.
+
+| Customer screen | Link |
+|---|---|
+| Home | `kngrfoods.github.io` |
+| Cart | `kngrfoods.github.io/#/cart` |
+| My orders | `kngrfoods.github.io/#/orders` |
+| Profile | `kngrfoods.github.io/#/profile` |
+
 ## Files (evi emi chesthayi)
 
 | File | Pani |
 |---|---|
-| `index.html` + `customer.js` | Customer app |
+| `index.html` + `customer.js` | Customer app (home, menu, cart, order, tracking, profile) |
 | `admin.html` + `admin.js` | Admin panel (tabs, dashboard, team) |
 | `admin-restaurants.js` | Admin: restaurants & menu |
 | `admin-settings.js` | Admin: delivery charge, COD limit, app ON/OFF |
