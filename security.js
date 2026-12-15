@@ -73,12 +73,29 @@ function shell(root, inner) {
 // Main gate
 // =====================================================================
 export async function staffGate(root, me, onPass) {
+  try {
+    await runGate(root, me, onPass);
+  } catch (ex) {
+    console.error(ex);
+    const perm = ex && ex.code === "permission-denied";
+    shell(root, `
+      <h1 class="h2">Security check fail ayyindhi</h1>
+      <p class="muted">${perm
+        ? "Database permission ledhu. Firebase → Firestore → <b>Rules</b> lo kotha <b>firestore.rules</b> paste chesi <b>Publish</b> chesara? Publish chesaka ee page refresh cheyandi."
+        : "Emaindho problem vachindhi. Internet check chesi page refresh cheyandi."}</p>
+      <p class="muted" style="font-size:12px">Error: ${esc(ex.code || ex.message || String(ex))} · ${esc(me.email || "")}</p>
+      <button class="btn btn-primary btn-block" type="button" onclick="location.reload()">Refresh</button>
+      <button class="btn btn-ghost btn-block" data-logout type="button" style="margin-top:8px">Logout</button>`);
+  }
+}
+
+async function runGate(root, me, onPass) {
   root.innerHTML = loadingHTML("Security check…");
   const email = me.email;
   const ref = doc(db, "staff", email);
 
   // Owner ki staff document lekapothe create (PIN, devices kosam)
-  let snap = await getDoc(ref).catch(() => null);
+  let snap = await getDoc(ref);
   if ((!snap || !snap.exists()) && me.role === "owner") {
     await setDoc(ref, { name: me.name, email, role: "owner", active: true, createdAt: serverTimestamp() }, { merge: true });
     snap = await getDoc(ref);
@@ -88,7 +105,7 @@ export async function staffGate(root, me, onPass) {
   // ---- 1. Device approval ----
   const did = deviceId();
   const dref = doc(db, "staff", email, "devices", did);
-  let dsnap = await getDoc(dref).catch(() => null);
+  let dsnap = await getDoc(dref);
   if (!dsnap || !dsnap.exists()) {
     let approved = false;
     if (me.role === "owner") {

@@ -9,6 +9,7 @@ import {
 import { esc, topbarHTML, toast, ROLE_LABEL, isValidIndianMobile, formatPhone, isOpenNow, rupees } from "./ui.js";
 import { startRestaurants, renderRestaurants, getRestaurants } from "./admin-restaurants.js";
 import { renderSettings } from "./admin-settings.js";
+import { renderHomeSettings } from "./admin-home.js";
 
 const root = document.getElementById("app");
 let me = null;
@@ -35,6 +36,7 @@ startApp({
 const TABS = [
   ["dashboard", "Dashboard"],
   ["restaurants", "Restaurants & Menu"],
+  ["home", "Home & App"],
   ["team", "Team"],
   ["settings", "Settings"]
 ];
@@ -64,6 +66,7 @@ function renderView() {
   if (current === "dashboard") v.innerHTML = dashboardHTML();
   else if (current === "team") { v.innerHTML = teamHTML(); bindTeam(); }
   else if (current === "restaurants") renderRestaurants(v);
+  else if (current === "home") renderHomeSettings(v);
   else renderSettings(v);
 }
 

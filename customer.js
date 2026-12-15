@@ -8,7 +8,7 @@ import {
   collection, collectionGroup, doc, getDoc, setDoc, addDoc, updateDoc, onSnapshot, query, where, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { renderLogin, phoneOf } from "./auth.js";
-import { esc, toast, to12h, isOpenNow, rupees, formatPhone, loadingHTML } from "./ui.js";
+import { esc, toast, to12h, isOpenNow, rupees, formatPhone, loadingHTML, DEFAULT_AREAS } from "./ui.js";
 import { DEFAULT_SETTINGS } from "./admin-settings.js";
 
 const root = document.getElementById("app");
@@ -24,9 +24,14 @@ const S = {
   items: [],              // anni restaurants menu items (rid tho)
   orders: [],             // naa orders
   loaded: { r: false, m: false },
+  home: { banners: [], categories: [], areas: [] },   // settings/home (admin)
   cat: "All",
   q: "",
-  vegOnly: false
+  vegOnly: false,
+  fOpen: false,
+  fPrice: false,
+  showFilters: false,
+  areaAsked: false
 };
 let unsubOrders = null;
 let unsubTrack = null;
@@ -79,6 +84,12 @@ onSnapshot(doc(db, "settings", "app"), (d) => {
   S.settings = { ...DEFAULT_SETTINGS, ...(d.exists() ? d.data() : {}) };
   refresh();
 }, () => {});
+
+onSnapshot(doc(db, "settings", "home"), (d) => {
+  S.home = { banners: [], categories: [], areas: DEFAULT_AREAS, ...(d.exists() ? d.data() : {}) };
+  if (!S.home.areas || !S.home.areas.length) S.home.areas = DEFAULT_AREAS;
+  refresh();
+}, () => { S.home.areas = DEFAULT_AREAS; });
 
 onSnapshot(collection(db, "restaurants"), (snap) => {
   S.restaurants = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
@@ -168,7 +179,10 @@ function refresh() {
   if (!document.getElementById("screen")) return render();
   if (r.name === "cart") { paintCartLines(); paintBill(); paintCartBar(); return; }
   if (r.name === "profile" || r.name === "order") { paintCartBar(); return; }
-  if (r.name === "home") { paintLiveOrder(); paintCats(); paintRestList(); paintCartBar(); return; }
+  if (r.name === "home") {
+    // Search type chesthunnappudu input poakunda sections maatrame
+    if (document.getElementById("home-sections")) { paintLiveOrder(); paintHomeSections(); paintCartBar(); return; }
+  }
   render();
 }
 
@@ -210,57 +224,237 @@ function paintCartBar() {
 }
 
 // ---------------------------------------------------------------------
-// HOME
+// HOME (R2): area, search + filters, banners, categories, Today's Special,
+// recently ordered, featured restaurants, recommended, all restaurants
 // ---------------------------------------------------------------------
+const AREA_KEY = "kngr_area";
+function myArea() { try { return localStorage.getItem(AREA_KEY) || ""; } catch (_) { return ""; } }
+function setArea(a) { try { localStorage.setItem(AREA_KEY, a); } catch (_) { /* ignore */ } }
+function areaInfo() { return (S.home.areas || []).find((a) => a.name === myArea()) || null; }
+function deliveryFee() { const a = areaInfo(); return a ? Number(a.charge || 0) : null; }
+function etaText(r) {
+  const prep = Number(r.prepMins || 20);
+  const km = Number(areaInfo()?.km || 2);
+  const lo = Math.round((prep + km * 3 + 5) / 5) * 5;
+  return `${lo}–${lo + 10} min`;
+}
+const openRest = (rid) => { const r = S.restaurants.find((x) => x.id === rid); return r && isOpenNow(r); };
+
+let bannerTimer = null;
+
 function renderHome(el) {
   const s = S.settings;
+  const area = myArea();
   el.innerHTML = `
-  <header class="c-head rise">
-    <div>
-      <div class="brand"><span class="brand-k">KNGR</span> Foods</div>
-      <div class="c-loc">${icon("pin")} Delivering to <b>Kashinagar</b></div>
+  <header class="y-head">
+    <div class="y-top">
+      <div class="y-brand">
+        <img src="logo.png" alt="KNGR Foods logo" width="46" height="46">
+        <div>
+          <div class="brand"><span>KNGR</span> <span class="brand-k">Foods</span></div>
+          <button id="area-btn" class="area-btn" type="button">${icon("pin", 15)} ${area ? `Delivering to <b>${esc(area)}</b>` : "<b>Mee area select cheyandi</b>"} ${icon("down", 14)}</button>
+        </div>
+      </div>
+      <a class="icon-btn" href="#/profile" aria-label="Profile">${icon("user")}</a>
     </div>
-    <a class="icon-btn" href="#/profile" aria-label="Profile">${icon("user")}</a>
+    <div class="search">
+      ${icon("search")}
+      <label class="sr-only" for="q">Search food or restaurant</label>
+      <input id="q" type="search" placeholder="Biryani, meals, restaurant…" value="${esc(S.q)}" autocomplete="off">
+      <button id="flt-btn" class="flt-btn ${S.showFilters ? "on" : ""}" type="button" aria-label="Filters" aria-expanded="${!!S.showFilters}">${icon("filter")}</button>
+    </div>
+    <div id="filters" class="chips flt-row" ${S.showFilters ? "" : "hidden"}></div>
   </header>
 
-  <label class="search rise d1">
-    ${icon("search")}
-    <span class="sr-only">Search food or restaurant</span>
-    <input id="q" type="search" placeholder="Biryani, dosa, restaurant…" value="${esc(S.q)}" autocomplete="off">
-  </label>
-
-  ${s.acceptingOrders === false ? `<div class="notice rise d1">${esc(s.closedMessage)}</div>` : ""}
-
+  ${s.acceptingOrders === false ? `<div class="notice rise">${esc(s.closedMessage)}</div>` : ""}
   <div id="live-order"></div>
-
-  ${s.freeDeliveryAbove > 0 ? `
-  <section class="offer rise d2" aria-label="Offer">
-    <div>
-      <div class="offer-k">OFFER</div>
-      <div class="offer-t">Free delivery<br>above ${rupees(s.freeDeliveryAbove)}</div>
-    </div>
-    ${icon("bowl", 64)}
-  </section>` : ""}
-
-  <section class="rise d3" aria-label="Categories">
-    <h2 class="c-h">What are you craving?</h2>
-    <div id="cats" class="chips"></div>
-  </section>
-
-  <section class="rise d4" aria-label="Restaurants">
-    <div class="row" style="justify-content:space-between;align-items:center">
-      <h2 class="c-h">Restaurants in Kashinagar</h2>
-      <label class="veg-toggle"><input id="veg-only" type="checkbox" ${S.vegOnly ? "checked" : ""}><span class="veg-mark"></span> Veg</label>
-    </div>
-    <div id="rest-list" class="stack" style="gap:12px"></div>
-  </section>`;
+  <div id="home-sections" class="stack" style="gap:20px"></div>`;
 
   const q = document.getElementById("q");
-  q.addEventListener("input", () => { S.q = q.value; paintRestList(); });
-  document.getElementById("veg-only").addEventListener("change", (e) => { S.vegOnly = e.target.checked; paintCats(); paintRestList(); });
+  q.addEventListener("input", () => { S.q = q.value; paintHomeSections(); });
+  document.getElementById("area-btn").addEventListener("click", openAreaSheet);
+  document.getElementById("flt-btn").addEventListener("click", (e) => {
+    S.showFilters = !S.showFilters;
+    document.getElementById("filters").hidden = !S.showFilters;
+    e.currentTarget.classList.toggle("on", S.showFilters);
+    e.currentTarget.setAttribute("aria-expanded", S.showFilters);
+  });
+  paintFilters();
   paintLiveOrder();
+  paintHomeSections();
+  if (!area && (S.home.areas || []).length && !S.areaAsked) { S.areaAsked = true; setTimeout(openAreaSheet, 600); }
+}
+
+function paintFilters() {
+  const el = document.getElementById("filters");
+  if (!el) return;
+  const f = [
+    ["veg", "🟢 Veg only", S.vegOnly],
+    ["open", "Open now", S.fOpen],
+    ["price", "Price: low → high", S.fPrice]
+  ];
+  el.innerHTML = f.map(([k, label, on]) => `<button type="button" class="chip ${on ? "on" : ""}" data-f="${k}" aria-pressed="${!!on}">${label}</button>`).join("");
+  el.onclick = (e) => {
+    const b = e.target.closest("[data-f]");
+    if (!b) return;
+    if (b.dataset.f === "veg") S.vegOnly = !S.vegOnly;
+    if (b.dataset.f === "open") S.fOpen = !S.fOpen;
+    if (b.dataset.f === "price") S.fPrice = !S.fPrice;
+    paintFilters();
+    paintHomeSections();
+  };
+}
+
+function searching() { return !!S.q.trim() || S.cat !== "All" || S.fOpen || S.fPrice; }
+
+function paintHomeSections() {
+  const el = document.getElementById("home-sections");
+  if (!el) return;
+  clearInterval(bannerTimer);
+  const items = visibleItems().filter((i) => i.available !== false);
+  if (searching()) {
+    el.innerHTML = `
+      <section aria-label="Categories"><div id="cats" class="chips"></div></section>
+      ${S.q.trim() ? itemResultsHTML(items) : ""}
+      <section aria-label="Restaurants">
+        <h2 class="c-h">${S.q.trim() ? "Restaurants" : S.cat !== "All" ? esc(S.cat) + " restaurants" : "Restaurants"}</h2>
+        <div id="rest-list" class="stack" style="gap:12px"></div>
+      </section>`;
+    paintCats();
+    paintRestList();
+    return;
+  }
+  const specials = items.filter((i) => i.special).sort((a, b) => Number(openRest(b.rid)) - Number(openRest(a.rid)));
+  const best = items.filter((i) => i.bestseller).sort((a, b) => Number(openRest(b.rid)) - Number(openRest(a.rid)));
+  const featured = S.restaurants.filter((r) => r.featured);
+  const recent = recentItems();
+  el.innerHTML = `
+    ${bannersHTML()}
+    <section class="rise d1" aria-label="Categories">
+      <h2 class="c-h">What are you craving?</h2>
+      <div id="cats" class="chips"></div>
+    </section>
+    ${specials.length ? hScroll("🔥 Today's Special", specials.slice(0, 12).map(foodCard).join(""), "d2") : ""}
+    ${recent.length ? hScroll("🔁 Recently ordered", recent.map(foodCard).join(""), "d2") : ""}
+    ${featured.length ? hScroll("⭐ Featured restaurants", featured.map(featuredCard).join(""), "d3") : ""}
+    ${best.length ? hScroll("👍 Recommended for you", best.slice(0, 12).map(foodCard).join(""), "d3") : ""}
+    <section class="rise d4" aria-label="Restaurants">
+      <h2 class="c-h">All restaurants</h2>
+      <div id="rest-list" class="stack" style="gap:12px"></div>
+    </section>`;
   paintCats();
   paintRestList();
+  startBanners();
+}
+
+function hScroll(title, inner, d) {
+  return `<section class="rise ${d}"><h2 class="c-h">${title}</h2><div class="hscroll">${inner}</div></section>`;
+}
+
+function defaultBanners() {
+  const s = S.settings;
+  const b = [{ title: "Kashinagar lo mee favourite food", subtitle: "Local restaurants nunchi mee intiki", tag: "KNGR FOODS", bg: "yellow" }];
+  if (s.freeDeliveryAbove > 0) b.push({ title: `Free delivery above ${rupees(s.freeDeliveryAbove)}`, subtitle: "Family orders ki best offer", tag: "OFFER", bg: "orange" });
+  return b;
+}
+
+function bannersHTML() {
+  const list = (S.home.banners || []).filter((b) => b.active !== false);
+  const bs = list.length ? list : defaultBanners();
+  return `
+  <section class="rise" aria-label="Offers">
+    <div id="bn" class="banners">
+      ${bs.map((b) => `
+        <a class="bn bn-${esc(b.bg || "yellow")}" href="${b.rid ? "#/r/" + esc(b.rid) : "#/"}">
+          <div class="bn-body">
+            ${b.tag ? `<div class="bn-k">${esc(b.tag)}</div>` : ""}
+            <div class="bn-t">${esc(b.title || "")}</div>
+            ${b.subtitle ? `<div class="bn-s">${esc(b.subtitle)}</div>` : ""}
+            ${b.rid ? `<span class="bn-cta">Order now ${icon("arrow", 14)}</span>` : ""}
+          </div>
+          ${b.imageUrl ? `<img class="bn-img" src="${esc(b.imageUrl)}" alt="" loading="lazy">` : `<img class="bn-logo" src="logo.png" alt="" loading="lazy">`}
+        </a>`).join("")}
+    </div>
+    ${bs.length > 1 ? `<div class="dots" aria-hidden="true">${bs.map((_, i) => `<span class="${i ? "" : "on"}"></span>`).join("")}</div>` : ""}
+  </section>`;
+}
+
+function startBanners() {
+  const bn = document.getElementById("bn");
+  if (!bn || bn.children.length < 2) return;
+  const dots = bn.parentElement.querySelectorAll(".dots span");
+  const sync = () => {
+    const i = Math.round(bn.scrollLeft / bn.clientWidth);
+    dots.forEach((d, n) => d.classList.toggle("on", n === i));
+  };
+  bn.addEventListener("scroll", () => requestAnimationFrame(sync), { passive: true });
+  bannerTimer = setInterval(() => {
+    if (!document.body.contains(bn)) { clearInterval(bannerTimer); return; }
+    const i = Math.round(bn.scrollLeft / bn.clientWidth);
+    const next = (i + 1) % bn.children.length;
+    bn.scrollTo({ left: next * bn.clientWidth, behavior: "smooth" });
+  }, 4500);
+}
+
+function thumb(name, url, cls) {
+  return url
+    ? `<img class="${cls}" src="${esc(url)}" alt="" loading="lazy">`
+    : `<div class="${cls} tile" style="background:${tint(name)}"><span>${esc(initials(name))}</span></div>`;
+}
+
+function foodCard(it) {
+  const r = S.restaurants.find((x) => x.id === it.rid);
+  const open = r && isOpenNow(r);
+  return `
+  <a class="f-card ${open ? "" : "closed"}" href="#/r/${esc(it.rid)}">
+    ${thumb(it.name, it.imageUrl, "f-img")}
+    <div class="f-body">
+      <div class="row" style="gap:6px;align-items:flex-start"><span class="veg-mark ${it.veg ? "" : "nonveg"}" style="margin-top:3px"></span><strong class="f-name">${esc(it.name)}</strong></div>
+      <div class="f-sub">${esc(r ? r.name : "")}${open ? "" : " · Closed"}</div>
+      <div class="row" style="justify-content:space-between"><span class="price">${rupees(it.price)}</span>${it.bestseller ? '<span class="tag-best">★ Bestseller</span>' : ""}</div>
+    </div>
+  </a>`;
+}
+
+function featuredCard(r) {
+  const open = isOpenNow(r);
+  const fee = deliveryFee();
+  return `
+  <a class="rf-card ${open ? "" : "closed"}" href="#/r/${esc(r.id)}">
+    <div class="rf-cover" style="background:${tint(r.name)}">
+      ${r.coverUrl ? `<img src="${esc(r.coverUrl)}" alt="" loading="lazy">` : `<span>${esc(initials(r.name))}</span>`}
+      <em class="r-badge ${open ? "" : "off"}">${open ? "● Open" : closedText(r)}</em>
+    </div>
+    <div class="rf-body">
+      <div class="r-name">${esc(r.name)}</div>
+      <div class="r-sub">${esc(r.tagline || "")}</div>
+      <div class="r-meta">${ratingHTML(r)} · ${icon("clock", 13)} ${etaText(r)}${fee != null ? ` · ${fee ? rupees(fee) + " delivery" : "Free delivery"}` : ""}</div>
+    </div>
+  </a>`;
+}
+
+function ratingHTML(r) {
+  return r.rating ? `<span class="rating">★ ${Number(r.rating).toFixed(1)}</span>` : `<span class="rating new">NEW</span>`;
+}
+
+function recentItems() {
+  const seen = new Set();
+  const out = [];
+  S.orders.filter((o) => o.status === "delivered").forEach((o) => (o.items || []).forEach((oi) => {
+    const it = S.items.find((x) => x.id === oi.id && x.rid === o.restaurantId && x.available !== false);
+    if (it && !seen.has(it.rid + it.id)) { seen.add(it.rid + it.id); out.push(it); }
+  }));
+  return out.slice(0, 8);
+}
+
+function itemResultsHTML(items) {
+  const q = S.q.trim().toLowerCase();
+  let hits = items.filter((i) => i.name.toLowerCase().includes(q) || (i.category || "").toLowerCase().includes(q));
+  if (S.cat !== "All") hits = hits.filter((i) => (i.category || "Others") === S.cat);
+  if (S.fOpen) hits = hits.filter((i) => openRest(i.rid));
+  if (S.fPrice) hits.sort((a, b) => a.price - b.price);
+  if (!hits.length) return "";
+  return hScroll(`Dishes (${hits.length})`, hits.slice(0, 20).map(foodCard).join(""), "");
 }
 
 function visibleItems() {
@@ -270,15 +464,17 @@ function visibleItems() {
 function paintCats() {
   const el = document.getElementById("cats");
   if (!el) return;
-  const cats = ["All", ...new Set(visibleItems().map((i) => i.category || "Others"))];
+  const have = new Set(visibleItems().map((i) => i.category || "Others"));
+  const ordered = (S.home.categories || []).filter((c) => have.has(c));
+  const rest = [...have].filter((c) => !ordered.includes(c)).sort();
+  const cats = ["All", ...ordered, ...rest];
   if (!cats.includes(S.cat)) S.cat = "All";
   el.innerHTML = cats.map((c) => `<button type="button" class="chip ${c === S.cat ? "on" : ""}" data-cat="${esc(c)}">${esc(c)}</button>`).join("");
   el.onclick = (e) => {
     const b = e.target.closest("[data-cat]");
     if (!b) return;
     S.cat = b.dataset.cat;
-    paintCats();
-    paintRestList();
+    paintHomeSections();
   };
 }
 
@@ -286,43 +482,80 @@ function paintRestList() {
   const el = document.getElementById("rest-list");
   if (!el) return;
   if (!S.loaded.r) {
-    el.innerHTML = `<div class="skeleton" style="height:150px"></div><div class="skeleton" style="height:150px"></div>`;
+    el.innerHTML = `<div class="skeleton" style="height:120px"></div><div class="skeleton" style="height:120px"></div>`;
     return;
   }
   const q = S.q.trim().toLowerCase();
   const items = visibleItems();
-  const list = S.restaurants.filter((r) => {
+  let list = S.restaurants.filter((r) => {
     const its = items.filter((i) => i.rid === r.id);
     if (S.cat !== "All" && !its.some((i) => (i.category || "Others") === S.cat)) return false;
     if (S.vegOnly && !its.length) return false;
+    if (S.fOpen && !isOpenNow(r)) return false;
     if (!q) return true;
-    return r.name.toLowerCase().includes(q) || its.some((i) => i.name.toLowerCase().includes(q) || (i.category || "").toLowerCase().includes(q));
+    return r.name.toLowerCase().includes(q) || (r.tagline || "").toLowerCase().includes(q) || its.some((i) => i.name.toLowerCase().includes(q) || (i.category || "").toLowerCase().includes(q));
   });
+  const minPrice = (r) => { const its = items.filter((i) => i.rid === r.id); return its.length ? Math.min(...its.map((i) => i.price)) : 9e9; };
+  if (S.fPrice) list = [...list].sort((a, b) => minPrice(a) - minPrice(b));
+  else list = [...list].sort((a, b) => Number(isOpenNow(b)) - Number(isOpenNow(a)) || Number(!!b.popular) - Number(!!a.popular) || a.name.localeCompare(b.name));
   if (!list.length) {
     el.innerHTML = `<div class="soon">${S.restaurants.length ? "Ee search ki restaurants dorakaledhu." : "Restaurants inka add avvaledhu. Twaralo vasthayi!"}</div>`;
     return;
   }
-  el.innerHTML = list.map((r) => {
+  const fee = deliveryFee();
+  const minOrder = Number(S.settings.minOrder || 0);
+  el.innerHTML = list.map((r, n) => {
     const open = isOpenNow(r);
     const its = items.filter((i) => i.rid === r.id);
     const cats = [...new Set(its.map((i) => i.category || "Others"))].slice(0, 3).join(" · ");
     const hit = q ? its.filter((i) => i.name.toLowerCase().includes(q)).slice(0, 2).map((i) => i.name).join(", ") : "";
-    const from = its.length ? Math.min(...its.map((i) => i.price)) : 0;
     return `
-    <a class="r-card ${open ? "" : "closed"}" href="#/r/${esc(r.id)}">
+    <a class="r-card ${open ? "" : "closed"}" href="#/r/${esc(r.id)}" style="animation-delay:${Math.min(n, 8) * 0.04}s">
       <div class="r-tile" style="background:${tint(r.name)}">
-        <span>${esc(initials(r.name))}</span>
+        ${r.logoUrl ? `<img src="${esc(r.logoUrl)}" alt="" loading="lazy">` : `<span>${esc(initials(r.name))}</span>`}
         <em class="r-badge ${open ? "" : "off"}">${open ? "● Open" : closedText(r)}</em>
       </div>
       <div class="r-body">
-        <div class="r-name">${esc(r.name)}</div>
-        <div class="r-sub">${esc(cats || "Menu twaralo")}${from ? ` · from ${rupees(from)}` : ""}</div>
+        <div class="row" style="gap:6px;flex-wrap:wrap"><span class="r-name">${esc(r.name)}</span>${r.popular ? '<span class="tag-pop">Popular</span>' : ""}</div>
+        <div class="r-sub">${esc(r.tagline || cats || "Menu twaralo")}</div>
         ${hit ? `<div class="r-hit">${icon("search", 14)} ${esc(hit)}</div>` : ""}
-        <div class="r-sub">${esc(to12h(r.openTime))} – ${esc(to12h(r.closeTime))}${r.area ? " · " + esc(r.area) : ""}</div>
+        <div class="r-meta">${ratingHTML(r)} · ${icon("clock", 13)} ${etaText(r)}</div>
+        <div class="r-sub">${fee != null ? (fee ? rupees(fee) + " delivery" : "Free delivery") : "Delivery: area select cheyandi"}${minOrder ? ` · Min ${rupees(minOrder)}` : ""}</div>
       </div>
       <span class="r-go" aria-hidden="true">${icon("arrow")}</span>
     </a>`;
   }).join("");
+}
+
+// ---------- Area select (bottom sheet) ----------
+function openAreaSheet() {
+  const areas = S.home.areas || [];
+  const cur = myArea();
+  const wrap = document.createElement("div");
+  wrap.className = "sheet-wrap";
+  wrap.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-t">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <h2 id="sheet-t" class="h2" style="margin:4px 0">Delivery area select cheyandi</h2>
+      <p class="muted">Kashinagar nunchi ~6 km varaku deliver chestham.</p>
+      <div class="area-list">
+        ${areas.length ? areas.map((a) => `
+          <button type="button" class="area-row ${a.name === cur ? "on" : ""}" data-area="${esc(a.name)}">
+            <span>${icon("pin", 16)} <b>${esc(a.name)}</b> <small>${a.km ? esc(a.km) + " km" : ""}</small></span>
+            <span class="price">${Number(a.charge) ? rupees(a.charge) : "Free"}</span>
+          </button>`).join("") : `<div class="soon">Areas inka add avvaledhu.</div>`}
+      </div>
+      <button type="button" class="btn btn-ghost btn-block" data-close>Close</button>
+    </div>`;
+  document.body.appendChild(wrap);
+  requestAnimationFrame(() => wrap.classList.add("show"));
+  const close = () => { wrap.classList.remove("show"); setTimeout(() => wrap.remove(), 250); };
+  window.addEventListener("hashchange", close, { once: true });
+  wrap.addEventListener("click", (e) => {
+    if (e.target === wrap || e.target.closest("[data-close]")) return close();
+    const b = e.target.closest("[data-area]");
+    if (b) { setArea(b.dataset.area); close(); toast(`Area: ${b.dataset.area}`); render(); }
+  });
 }
 
 function closedText(r) {
@@ -350,7 +583,7 @@ function paintLiveOrder() {
 }
 
 // ---------------------------------------------------------------------
-// RESTAURANT MENU
+// RESTAURANT MENU (R2: cover, logo, rating, ETA, bestsellers, tags, images)
 // ---------------------------------------------------------------------
 function renderRestaurant(el, rid) {
   const r = S.restaurants.find((x) => x.id === rid);
@@ -359,32 +592,51 @@ function renderRestaurant(el, rid) {
     return;
   }
   const open = isOpenNow(r);
-  const its = S.items.filter((i) => i.rid === rid && (!S.vegOnly || i.veg));
+  const fee = deliveryFee();
+  const its = S.items.filter((i) => i.rid === rid && (!S.vegOnly || i.veg)).sort((a, b) => a.name.localeCompare(b.name));
+  const best = its.filter((i) => i.bestseller || i.special);
   const groups = {};
-  its.sort((a, b) => a.name.localeCompare(b.name)).forEach((i) => { (groups[i.category || "Others"] ||= []).push(i); });
+  its.forEach((i) => { (groups[i.category || "Others"] ||= []).push(i); });
+  const order = (S.home.categories || []);
+  const catKeys = Object.keys(groups).sort((a, b) => {
+    const ia = order.indexOf(a), ib = order.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+  });
 
   el.innerHTML = `
-  <div class="r-hero rise" style="background:${tint(r.name)}">
+  <div class="r-cover rise" style="background:${tint(r.name)}">
+    ${r.coverUrl ? `<img src="${esc(r.coverUrl)}" alt="" loading="lazy">` : ""}
     <a class="icon-btn" href="#/" aria-label="Back">${icon("back")}</a>
-    <div class="r-hero-body">
-      <h1 class="h1" style="margin:0">${esc(r.name)}</h1>
-      <p class="muted" style="margin:2px 0 0;color:#44403C">${esc(to12h(r.openTime))} – ${esc(to12h(r.closeTime))}${r.area ? " · " + esc(r.area) : ""}</p>
-      <span class="badge ${open ? "badge-delivery" : "badge-off"}" style="margin-top:8px">${open ? "● Open now" : closedText(r)}</span>
-    </div>
   </div>
+  <section class="r-info card rise d1">
+    <div class="r-logo" style="background:${tint(r.name)}">${r.logoUrl ? `<img src="${esc(r.logoUrl)}" alt="">` : `<span>${esc(initials(r.name))}</span>`}</div>
+    <h1 class="h1" style="margin:0">${esc(r.name)}</h1>
+    ${r.tagline ? `<p class="muted" style="margin:2px 0 0">${esc(r.tagline)}</p>` : ""}
+    <div class="r-stats">
+      <div>${ratingHTML(r)}<small>Rating</small></div>
+      <div><b>${etaText(r)}</b><small>Delivery time</small></div>
+      <div><b>${fee != null ? (fee ? rupees(fee) : "Free") : "—"}</b><small>Delivery</small></div>
+      <div><b>${S.settings.minOrder ? rupees(S.settings.minOrder) : "—"}</b><small>Min order</small></div>
+    </div>
+    <div class="row gap" style="margin-top:10px">
+      <span class="badge ${open ? "badge-delivery" : "badge-off"}">${open ? "● Open now" : closedText(r)}</span>
+      <span class="muted" style="margin:0;font-size:13px">${esc(to12h(r.openTime))} – ${esc(to12h(r.closeTime))}${r.area ? " · " + esc(r.area) : ""}</span>
+    </div>
+  </section>
   <div class="c-pad stack">
     ${open ? "" : `<div class="notice">Ee restaurant ippudu closed. Menu chudochu, kani order ${r.isOpen === false ? "ivvala" : to12h(r.openTime) + " tarvatha"} maatrame.</div>`}
-    <label class="veg-toggle" style="align-self:flex-start"><input id="veg-only-r" type="checkbox" ${S.vegOnly ? "checked" : ""}><span class="veg-mark"></span> Veg only</label>
+    <div class="row gap">
+      <button id="veg-only-r" type="button" class="chip ${S.vegOnly ? "on" : ""}" aria-pressed="${S.vegOnly}">🟢 Veg only</button>
+    </div>
     <div id="menu-list">
       ${!S.loaded.m ? '<div class="skeleton" style="height:80px"></div>' :
-        !its.length ? '<div class="soon">Menu inka add avvaledhu.</div>' :
-        Object.keys(groups).sort().map((cat) => `
-          <h2 class="cat-title">${esc(cat)}</h2>
-          ${groups[cat].map((it) => itemRow(it, open)).join("")}`).join("")}
+        !its.length ? '<div class="soon">Menu inka add avvaledhu.</div>' : `
+        ${best.length ? `<h2 class="cat-title">★ Bestsellers &amp; Specials</h2>${best.map((it) => itemRow(it, open)).join("")}` : ""}
+        ${catKeys.map((cat) => `<h2 class="cat-title">${esc(cat)}</h2>${groups[cat].map((it) => itemRow(it, open)).join("")}`).join("")}`}
     </div>
   </div>`;
 
-  document.getElementById("veg-only-r").addEventListener("change", (e) => { S.vegOnly = e.target.checked; render(); });
+  document.getElementById("veg-only-r").addEventListener("click", () => { S.vegOnly = !S.vegOnly; render(); });
   document.getElementById("menu-list").addEventListener("click", (e) => {
     const b = e.target.closest("[data-add],[data-inc],[data-dec]");
     if (!b) return;
@@ -393,8 +645,8 @@ function renderRestaurant(el, rid) {
     if (!it) return;
     const cur = cart.rid === rid ? (cart.items[id] || 0) : 0;
     setQty(it, b.dataset.dec ? cur - 1 : cur + 1);
-    const row = b.closest(".m-row");
-    if (row) row.outerHTML = itemRow(it, open);
+    // Same item rendu sections lo unte (Bestsellers + category) rendu update
+    document.querySelectorAll(`.m-row[data-item="${CSS.escape(id)}"]`).forEach((row) => { row.outerHTML = itemRow(it, open); });
   });
 }
 
@@ -402,7 +654,7 @@ function itemRow(it, open) {
   const qty = cart.rid === it.rid ? (cart.items[it.id] || 0) : 0;
   const out = it.available === false;
   let ctl;
-  if (out) ctl = `<span class="badge badge-off">Out of stock</span>`;
+  if (out) ctl = `<span class="badge badge-off">Sold out</span>`;
   else if (!open) ctl = `<span class="badge">Closed</span>`;
   else if (!qty) ctl = `<button class="add-btn" type="button" data-add="${esc(it.id)}" aria-label="Add ${esc(it.name)}">ADD</button>`;
   else ctl = `
@@ -412,16 +664,21 @@ function itemRow(it, open) {
       <button type="button" data-inc="${esc(it.id)}" aria-label="Add one">+</button>
     </div>`;
   return `
-  <div class="m-row ${out ? "dim" : ""}">
-    <div class="row" style="gap:10px;align-items:flex-start;min-width:0">
-      <span class="veg-mark ${it.veg ? "" : "nonveg"}" style="margin-top:4px" aria-label="${it.veg ? "Veg" : "Non-veg"}"></span>
-      <div class="meta">
-        <strong>${esc(it.name)}</strong>
-        <span class="price">${rupees(it.price)}</span>
-        ${it.description ? `<span class="muted" style="margin:0;font-size:13px">${esc(it.description)}</span>` : ""}
+  <div class="m-row ${out ? "dim" : ""}" data-item="${esc(it.id)}">
+    <div class="meta" style="flex:1;min-width:0">
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <span class="veg-mark ${it.veg ? "" : "nonveg"}" aria-label="${it.veg ? "Veg" : "Non-veg"}"></span>
+        ${it.bestseller ? '<span class="tag-best">★ Bestseller</span>' : ""}
+        ${it.special ? '<span class="tag-special">Today\'s Special</span>' : ""}
       </div>
+      <strong style="font-size:16px">${esc(it.name)}</strong>
+      <span class="price">${rupees(it.price)}</span>
+      ${it.description ? `<span class="muted" style="margin:0;font-size:13px">${esc(it.description)}</span>` : ""}
     </div>
-    ${ctl}
+    <div class="m-side">
+      ${it.imageUrl ? `<img class="m-img" src="${esc(it.imageUrl)}" alt="" loading="lazy">` : ""}
+      ${ctl}
+    </div>
   </div>`;
 }
 
@@ -829,6 +1086,9 @@ function icon(n, size = 20) {
     cash: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>',
     card: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
     bike: '<circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M6 17l4-7h5l3 7M13 6h3"/>',
+    down: '<path d="M6 9l6 6 6-6"/>',
+    filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     bowl: '<circle cx="12" cy="12" r="11" fill="#FDBA74" stroke="none"/><path d="M5 12.5h14a7 7 0 0 1-14 0z" fill="#fff"/><path d="M9.5 10c0-1.5 1.5-1.5 1.5-3M13.5 10c0-1.5 1.5-1.5 1.5-3"/>'
   };
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ""}</svg>`;

@@ -36,7 +36,7 @@ export function toast(msg, type = "ok") {
 }
 
 export function brandHTML(sub = "") {
-  return `<div class="brand"><span class="brand-k">KNGR</span> Foods${sub ? `<small>${esc(sub)}</small>` : ""}</div>`;
+  return `<div class="brand"><img class="brand-logo" src="logo.png" alt="" width="34" height="34"><span>KNGR</span> <span class="brand-k">Foods</span>${sub ? `<small>${esc(sub)}</small>` : ""}</div>`;
 }
 
 export function topbarHTML({ panel, name, role }) {
@@ -90,3 +90,24 @@ export function isOpenNow(r, now = new Date()) {
 export function rupees(n) {
   return "₹" + Number(n || 0).toLocaleString("en-IN");
 }
+
+// ---------- Delivery areas & categories (defaults; Admin → Home & App lo marchochu) ----------
+// Kashinagar nunchi distance list (team ichina pic batti). Admin lo marchochu.
+export const DEFAULT_AREAS = [
+  { name: "Old Kashinagar", km: 1.1, charge: 20 },
+  { name: "New Kashinagar", km: 1.3, charge: 20 },
+  { name: "Kashinagar Colony", km: 1.0, charge: 20 },
+  { name: "Raipur", km: 1.6, charge: 20 },
+  { name: "Khurigan", km: 1.8, charge: 20 },
+  { name: "Kaithabadar", km: 3.3, charge: 30 },
+  { name: "Kidgam", km: 3.6, charge: 30 },
+  { name: "Laxmipur", km: 3.7, charge: 30 },
+  { name: "Karatam", km: 3.8, charge: 30 },
+  { name: "Idudi", km: 4.2, charge: 40 },
+  { name: "Hari Pur", km: 5.2, charge: 50 },
+  { name: "Kadomu", km: 5.2, charge: 50 },
+  { name: "Budura", km: 5.8, charge: 50 }
+];
+
+export const DEFAULT_CATEGORIES = ["Biryani", "Meals", "Fried Rice", "Curry", "Tiffin", "Roti & Curry", "Chinese", "Snacks", "Sweets", "Drinks"];
+

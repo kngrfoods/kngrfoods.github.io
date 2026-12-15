@@ -87,6 +87,13 @@ Kashinagar local restaurants nunchi food delivery app.
 6. Vaallu login ayyaka Team tab lo **Approve device** → vaallu PIN set chestharu.
 7. Patha "+91…" members list lo unte **Remove** cheyandi (avi OTP time vi).
 
+## R2 — Yellow theme + Home + Menu tags
+
+1. Ee zip lo anni files upload → Commit (kotha: `admin-home.js`, `logo.png`, `icon-192.png`, `icon-512.png`).
+2. Rules marpu ledhu (R1 rules ne).
+3. Admin → **Home & App**: banners, categories order, delivery areas & charges → Save.
+4. Admin → **Restaurants & Menu**: tagline, prep time, ⭐ Featured, 🔥 Popular; items lo ★ Bestseller, 🔥 Today's Special.
+
 ## Files (evi emi chesthayi)
 
 | File | Pani |
@@ -94,6 +101,7 @@ Kashinagar local restaurants nunchi food delivery app.
 | `index.html` + `customer.js` | Customer app (home, menu, cart, order, tracking, profile) |
 | `admin.html` + `admin.js` | Admin panel (tabs, dashboard, team) |
 | `admin-restaurants.js` | Admin: restaurants & menu |
+| `admin-home.js` | Admin: banners, categories order, delivery areas |
 | `admin-settings.js` | Admin: delivery charge, COD limit, app ON/OFF |
 | `team.html` + `team.js` | Team & Delivery panel (live orders, sound alert, status, delivery, COD cash) |
 | `restaurant.html` + `restaurant.js` | Restaurant panel |
