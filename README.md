@@ -5,9 +5,9 @@ Kashinagar local restaurants nunchi food delivery app.
 | Panel | Link |
 |---|---|
 | Customer app | https://kngrfoods.github.io |
-| Admin panel | https://kngrfoods.github.io/admin/ |
-| Team & Delivery | https://kngrfoods.github.io/team/ |
-| Restaurant panel | https://kngrfoods.github.io/restaurant/ |
+| Admin panel | https://kngrfoods.github.io/admin.html |
+| Team & Delivery | https://kngrfoods.github.io/team.html |
+| Restaurant panel | https://kngrfoods.github.io/restaurant.html |
 
 ---
 
@@ -16,8 +16,7 @@ Kashinagar local restaurants nunchi food delivery app.
 ### 1. Files upload
 1. Zip extract cheyandi (right click → **Extract All**).
 2. GitHub lo `kngrfoods/kngrfoods.github.io` repo open → **Add file → Upload files**.
-3. Extract chesina folder **lopala unna** anni files & folders (`index.html`, `admin`, `team`, `restaurant`, `js`, `css`, `assets`, `manifest.json`, `firestore.rules`, `README.md`) select chesi drag & drop cheyandi.
-   - Folder ni kaadhu, **folder lopala unnavi** drag cheyali.
+3. **choose your files** click → extract chesina folder lo unna **16 files** anni select (Ctrl + A) → Open. Folders levu, anni files okke chota.
 4. Kinda **Commit changes** click.
 
 ### 2. GitHub Pages on
@@ -34,10 +33,10 @@ Kashinagar local restaurants nunchi food delivery app.
 | Test | Ela | Result ravali |
 |---|---|---|
 | Customer login | `kngrfoods.github.io` → test number + OTP `123456` | Peru adugutundhi → Home lo 3 green ✓ |
-| Owner (Naveen) | `/admin/` → 7735436363 tho login | Admin panel open |
+| Owner (Naveen) | `admin.html` → 7735436363 tho login | Admin panel open |
 | Team add | Admin → **Team** tab → Sidhartha, Mani add (role: Team) | List lo vente kanipisthundhi |
-| Team login | `/team/` → Sidhartha number tho login | Team panel open |
-| Access block | Customer number tho `/admin/` open | "Access ledhu" screen |
+| Team login | `team.html` → Sidhartha number tho login | Team panel open |
+| Access block | Customer number tho `admin.html` open | "Access ledhu" screen |
 
 ---
 
@@ -45,18 +44,19 @@ Kashinagar local restaurants nunchi food delivery app.
 
 | File | Pani |
 |---|---|
-| `index.html` + `js/customer.js` | Customer app |
-| `admin/` + `js/admin.js` | Admin panel |
-| `team/` + `js/team.js` | Team & Delivery panel |
-| `restaurant/` + `js/restaurant.js` | Restaurant panel |
-| `js/firebase.js` | Firebase connection + Owner number |
-| `js/auth.js` | Phone OTP login + role check |
-| `js/ui.js` | Common helpers (toast, topbar) |
-| `css/style.css` | Design (colours, buttons, animations) |
+| `index.html` + `customer.js` | Customer app |
+| `admin.html` + `admin.js` | Admin panel |
+| `team.html` + `team.js` | Team & Delivery panel |
+| `restaurant.html` + `restaurant.js` | Restaurant panel |
+| `firebase.js` | Firebase connection + Owner number |
+| `auth.js` | Phone OTP login + role check |
+| `ui.js` | Common helpers (toast, topbar) |
+| `style.css` | Design (colours, buttons, animations) |
+| `icon.svg`, `manifest.json` | App icon, phone install |
 | `firestore.rules` | Database security (Firebase console lo paste cheyali) |
 
 ## Roles
-- **Owner**: `js/firebase.js` + `firestore.rules` lo fixed number. Full control.
+- **Owner**: `firebase.js` + `firestore.rules` lo fixed number. Full control.
 - **Admin / Team / Delivery / Restaurant**: Admin panel → Team tab nunchi add cheyochu.
 - **Customer**: migatha andaru.
 
