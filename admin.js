@@ -2,9 +2,9 @@
 // Part 0: dashboard + team management | Part 1: restaurants, menu, settings
 
 import { startApp } from "./auth.js";
-import { db, OWNERS, OWNER_PHONES } from "./firebase.js";
+import { db, OWNERS, OWNER_EMAILS } from "./firebase.js";
 import {
-  collection, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, where, serverTimestamp, Timestamp
+  collection, collectionGroup, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, Timestamp, deleteField
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { esc, topbarHTML, toast, ROLE_LABEL, isValidIndianMobile, formatPhone, isOpenNow, rupees } from "./ui.js";
 import { startRestaurants, renderRestaurants, getRestaurants } from "./admin-restaurants.js";
@@ -13,6 +13,7 @@ import { renderSettings } from "./admin-settings.js";
 const root = document.getElementById("app");
 let me = null;
 let staff = [];
+let devices = [];          // anni staff devices (approve kosam)
 let unsubStaff = null;
 
 startApp({
@@ -20,11 +21,12 @@ startApp({
   allowed: ["owner", "admin"],
   panel: "admin",
   title: "Admin login",
-  subtitle: "KNGR Foods admin panel. Owner / Admin number tho login avvandi.",
+  subtitle: "KNGR Foods admin panel. Owner / Admin Gmail tho login avvandi.",
   onReady: (who) => {
     me = who;
     renderShell();
     listenStaff();
+    listenDevices();
     startRestaurants(() => { if (current === "dashboard") renderView(); });
     listenTodayOrders();
   }
@@ -125,10 +127,13 @@ function orderRowHTML(o) {
   </div>`;
 }
 
-// ---------- Team ----------
+// ---------- Team (Gmail based) ----------
+const EMAIL_RE = /^[a-z0-9._%+-]+@gmail\.com$/;
+
 function canEdit(s) {
-  // Owner andarini marchagaladu; Admin -> admin kaani vaallani maatrame
-  return me.role === "owner" || s.role !== "admin";
+  // Owner andarini marchagaladu; Admin → team / delivery / restaurant maatrame
+  if (OWNER_EMAILS.includes(s.id)) return false;
+  return me.role === "owner" || !["admin", "owner"].includes(s.role);
 }
 
 function roleOptions() {
@@ -142,59 +147,96 @@ function teamHTML() {
   <div class="grid" style="align-items:start">
     <form id="add-form" class="card stack rise" novalidate>
       <h2 class="h3">Kotha member add cheyandi</h2>
-      <p class="muted" style="margin:0">Add chesina number tho login ayithe, vaari panel open avuthundhi.</p>
+      <p class="muted" style="margin:0">Member <b>aa Gmail tho</b> "Continue with Google" login avvali. Tarvatha device approve chesi, vaallu 8-digit PIN set chestharu.</p>
       <label class="label" for="m-name">Peru</label>
       <input id="m-name" class="input" maxlength="40" placeholder="e.g. Mani Behera" required>
-      <label class="label" for="m-phone">Mobile number</label>
+      <label class="label" for="m-email">Gmail ID</label>
+      <input id="m-email" class="input" type="email" inputmode="email" autocomplete="off" placeholder="name@gmail.com" required>
+      <label class="label" for="m-phone">Mobile (calls kosam)</label>
       <div class="phone-row"><span class="phone-cc">+91</span>
-        <input id="m-phone" class="input" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit number" required></div>
+        <input id="m-phone" class="input" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit number"></div>
       <label class="label" for="m-role">Role</label>
       <select id="m-role" class="input">${roleOptions()}</select>
+      <p class="muted" style="margin:0;font-size:13px"><b>Team</b>: anni orders manage · <b>Delivery</b>: thanaki assign chesinavi maatrame · <b>Admin</b>: menu, settings, team (owner maatrame ivvagalaru)</p>
       <button id="m-add" class="btn btn-primary btn-block" type="submit">Add member</button>
       <p id="m-err" class="err" role="alert"></p>
     </form>
 
     <div class="stack rise d1">
+      <div id="dev-pending"></div>
       <h2 class="h3">Members <span class="muted" id="m-count"></span></h2>
       <div id="m-list" class="list">${staffListHTML()}</div>
     </div>
   </div>`;
 }
 
-function staffListHTML() {
-  const ownerRows = OWNER_PHONES.map((p) => `
-    <div class="list-row">
-      <div class="meta"><strong>${esc(OWNERS[p] || "Owner")}</strong><span class="muted" style="margin:0">${esc(formatPhone(p))}</span></div>
-      <span class="badge badge-owner">Owner</span>
+function devicesOf(email) {
+  return devices.filter((d) => d.email === email).sort((a, b) => Number(a.approved === true) - Number(b.approved === true));
+}
+
+function deviceRows(email, editable) {
+  const ds = devicesOf(email);
+  if (!ds.length) return `<span class="muted" style="margin:0;font-size:12px">Inka login avvaledhu</span>`;
+  return ds.map((d) => `
+    <div class="dev-row">
+      <span>${d.approved ? "✅" : "⏳"} ${esc(d.label || "Device")}</span>
+      ${editable ? `<span class="row" style="gap:6px">
+        ${d.approved ? "" : `<button class="btn btn-ok btn-sm" type="button" data-dapprove="${esc(d.path)}">Approve device</button>`}
+        <button class="btn btn-ghost btn-sm" type="button" data-dremove="${esc(d.path)}">${d.approved ? "Remove" : "Reject"}</button>
+      </span>` : ""}
     </div>`).join("");
-  if (!staff.length) {
-    return ownerRows + `<div class="soon">Inka members add cheyaledhu.</div>`;
-  }
-  return ownerRows + staff.map((s) => {
-    const off = s.active === false;
-    const editable = canEdit(s);
-    return `
-    <div class="list-row">
-      <div class="meta">
-        <strong>${esc(s.name)}</strong>
-        <span class="muted" style="margin:0">${esc(formatPhone(s.id))}</span>
-        <span><span class="badge badge-${esc(s.role)}">${esc(ROLE_LABEL[s.role] || s.role)}</span>
-        ${off ? '<span class="badge badge-off">Paused</span>' : ""}</span>
-      </div>
-      ${editable ? `
-      <div class="actions">
-        <button class="btn btn-ghost btn-sm" type="button" data-toggle="${esc(s.id)}">${off ? "Activate" : "Pause"}</button>
-        <button class="btn btn-danger btn-sm" type="button" data-remove="${esc(s.id)}">Remove</button>
-      </div>` : ""}
-    </div>`;
+}
+
+function memberRow(s, isOwnerRow) {
+  const off = s.active === false;
+  const editable = isOwnerRow ? me.role === "owner" : canEdit(s);
+  const devEditable = isOwnerRow ? me.role === "owner" : (me.role === "owner" || !["admin", "owner"].includes(s.role));
+  return `
+  <div class="list-row" style="align-items:flex-start">
+    <div class="meta" style="flex:1;min-width:220px">
+      <strong>${esc(s.name || s.id)}</strong>
+      <span class="muted" style="margin:0">${esc(s.id)}${s.phone ? " · " + esc(formatPhone(s.phone)) : ""}</span>
+      <span><span class="badge badge-${esc(isOwnerRow ? "owner" : s.role)}">${esc(isOwnerRow ? "Owner" : ROLE_LABEL[s.role] || s.role)}</span>
+      ${off ? '<span class="badge badge-off">Paused</span>' : ""}
+      ${s.pinHash ? '<span class="badge">PIN ✓</span>' : '<span class="badge badge-off">PIN set avvaledhu</span>'}</span>
+      <div class="dev-list">${deviceRows(s.id, devEditable)}</div>
+    </div>
+    ${editable || (isOwnerRow && me.role === "owner") ? `
+    <div class="actions" style="flex-wrap:wrap">
+      ${s.pinHash ? `<button class="btn btn-ghost btn-sm" type="button" data-pinreset="${esc(s.id)}">Reset PIN</button>` : ""}
+      ${isOwnerRow ? "" : `
+      <button class="btn btn-ghost btn-sm" type="button" data-toggle="${esc(s.id)}">${off ? "Activate" : "Pause"}</button>
+      <button class="btn btn-danger btn-sm" type="button" data-remove="${esc(s.id)}">Remove</button>`}
+    </div>` : ""}
+  </div>`;
+}
+
+function staffListHTML() {
+  const ownerRows = OWNER_EMAILS.map((e) => {
+    const d = staff.find((x) => x.id === e) || {};
+    return memberRow({ ...d, id: e, name: OWNERS[e] }, true);
   }).join("");
+  const others = staff.filter((s) => !OWNER_EMAILS.includes(s.id));
+  return ownerRows + (others.length ? others.map((s) => memberRow(s, false)).join("") : `<div class="soon">Inka members add cheyaledhu.</div>`);
+}
+
+function paintPending() {
+  const el = document.getElementById("dev-pending");
+  if (!el) return;
+  const pend = devices.filter((d) => d.approved !== true);
+  el.innerHTML = pend.length ? `
+    <div class="card pulse-card" style="margin-bottom:10px">
+      <div class="h3">🔐 ${pend.length} device approval pending</div>
+      <p class="muted" style="margin:0">Kinda member daggara <b>Approve device</b> nokkandi. Mee team member kaakapothe <b>Reject</b>.</p>
+    </div>` : "";
 }
 
 function refreshTeamList() {
   const list = document.getElementById("m-list");
   if (list) list.innerHTML = staffListHTML();
   const c = document.getElementById("m-count");
-  if (c) c.textContent = `(${staff.length})`;
+  if (c) c.textContent = `(${staff.filter((s) => !OWNER_EMAILS.includes(s.id)).length})`;
+  paintPending();
   if (current === "dashboard") renderView();
 }
 
@@ -208,46 +250,55 @@ function bindTeam() {
     const err = (m) => { $("m-err").textContent = m || ""; };
     err("");
     const name = $("m-name").value.trim();
+    const email = $("m-email").value.trim().toLowerCase();
     const digits = $("m-phone").value.trim();
     const role = $("m-role").value;
     if (name.length < 2) return err("Peru type cheyandi.");
-    if (!isValidIndianMobile(digits)) return err("Sariaina 10-digit mobile number ivvandi.");
-    const phone = "+91" + digits;
-    if (OWNER_PHONES.includes(phone)) return err("Ee number Owner. Malli add cheyakkarledhu.");
-
+    if (!EMAIL_RE.test(email)) return err("Sariaina Gmail ivvandi (…@gmail.com).");
+    if (digits && !isValidIndianMobile(digits)) return err("Mobile 10 digits undali (leka khaali ga vadileyandi).");
+    if (OWNER_EMAILS.includes(email)) return err("Ee Gmail already Owner.");
     const btn = $("m-add");
     btn.disabled = true;
     try {
-      const ref = doc(db, "staff", phone);
+      const ref = doc(db, "staff", email);
       const old = await getDoc(ref);
-      if (old.exists()) {
-        err(`Ee number already "${old.data().name}" peru tho undhi.`);
-        return;
-      }
-      await setDoc(ref, { name, role, active: true, createdAt: serverTimestamp(), addedBy: me.phone });
+      if (old.exists()) return err(`Ee Gmail already "${old.data().name}" peru tho undhi.`);
+      await setDoc(ref, { name, email, phone: digits ? "+91" + digits : "", role, active: true, createdAt: serverTimestamp(), addedBy: me.email });
       $("add-form").reset();
-      toast(`${name} added (${ROLE_LABEL[role]})`);
+      toast(`${name} added (${ROLE_LABEL[role]}). Ippudu vaallu Gmail tho login avvali.`);
     } catch (ex) {
       console.error(ex);
-      err("Save avvaledhu: " + (ex.code === "permission-denied" ? "permission ledhu (rules check cheyandi)." : ex.code || ex.message));
+      err("Save avvaledhu: " + (ex.code === "permission-denied" ? "permission ledhu (rules Publish chesara?)" : ex.code || ex.message));
     } finally {
       btn.disabled = false;
     }
   });
 
   $("m-list").addEventListener("click", async (e) => {
-    const t = e.target.closest("[data-toggle]");
-    const r = e.target.closest("[data-remove]");
+    const b = e.target.closest("button");
+    if (!b) return;
     try {
-      if (t) {
-        const s = staff.find((x) => x.id === t.dataset.toggle);
+      if (b.dataset.toggle) {
+        const s = staff.find((x) => x.id === b.dataset.toggle);
         await updateDoc(doc(db, "staff", s.id), { active: s.active === false });
-        toast(s.active === false ? `${s.name} activated` : `${s.name} paused`);
-      } else if (r) {
-        const s = staff.find((x) => x.id === r.dataset.remove);
-        if (!window.confirm(`${s.name} (${formatPhone(s.id)}) ni remove cheyala?`)) return;
+        toast(s.active === false ? `${s.name} activated` : `${s.name} paused — login avvaleru`);
+      } else if (b.dataset.remove) {
+        const s = staff.find((x) => x.id === b.dataset.remove);
+        if (!window.confirm(`${s.name} (${s.id}) ni team nunchi remove cheyala?`)) return;
         await deleteDoc(doc(db, "staff", s.id));
         toast(`${s.name} removed`);
+      } else if (b.dataset.pinreset) {
+        const id = b.dataset.pinreset;
+        if (!window.confirm(`${id} PIN reset cheyala? Next login lo vaallu kotha PIN set chestharu.`)) return;
+        await updateDoc(doc(db, "staff", id), { pinHash: deleteField(), pinSalt: deleteField() });
+        toast("PIN reset ayyindhi");
+      } else if (b.dataset.dapprove) {
+        await updateDoc(doc(db, b.dataset.dapprove), { approved: true, approvedBy: me.email, approvedAt: serverTimestamp() });
+        toast("Device approved ✓");
+      } else if (b.dataset.dremove) {
+        if (!window.confirm("Ee device ni remove cheyala? Aa device nunchi login ayithe malli approval kavali.")) return;
+        await deleteDoc(doc(db, b.dataset.dremove));
+        toast("Device removed");
       }
     } catch (ex) {
       console.error(ex);
@@ -260,9 +311,10 @@ function bindTeam() {
 function listenStaff() {
   if (unsubStaff) unsubStaff();
   unsubStaff = onSnapshot(
-    query(collection(db, "staff"), orderBy("createdAt", "desc")),
+    collection(db, "staff"),
     (snap) => {
-      staff = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      staff = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
       refreshTeamList();
     },
     (ex) => {
@@ -270,4 +322,11 @@ function listenStaff() {
       toast("Team list load avvaledhu: " + (ex.code || ex.message), "bad");
     }
   );
+}
+
+function listenDevices() {
+  onSnapshot(collectionGroup(db, "devices"), (snap) => {
+    devices = snap.docs.map((d) => ({ id: d.id, path: d.ref.path, email: d.ref.parent.parent.id, ...d.data() }));
+    refreshTeamList();
+  }, (ex) => console.warn("devices:", ex.code));
 }

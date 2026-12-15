@@ -19,8 +19,12 @@ export const auth = getAuth(app);
 auth.languageCode = "en";
 export const db = getFirestore(app);
 
-// Owner (full control). Ee number marchali ante firestore.rules lo kooda marchali.
-export const OWNERS = { "+917735436363": "Savana Naveen Kumar" };
-export const OWNER_PHONES = Object.keys(OWNERS);
+// Owners (full control) — Google (Gmail) login. Ee list marchali ante firestore.rules lo isOwner() kooda marchali.
+// javajiramakrishna5@gmail.com: app build/setup kosam temporary — tarvatha remove cheyali.
+export const OWNERS = {
+  "savananaveenkumar@gmail.com": "Savana Naveen Kumar",
+  "javajiramakrishna5@gmail.com": "Javaji Ramakrishna"
+};
+export const OWNER_EMAILS = Object.keys(OWNERS);
 
 export const APP_NAME = "KNGR Foods";

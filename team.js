@@ -67,14 +67,14 @@ function merge(name, snap) {
 function listen() {
   const onErr = (ex) => { console.error(ex); toast("Orders load avvaledhu: " + (ex.code || ex.message), "bad"); };
   if (isDelivery) {
-    onSnapshot(query(collection(db, "orders"), where("assignedTo", "==", me.phone)), (s) => { merge("mine", s); afterData(); }, onErr);
+    onSnapshot(query(collection(db, "orders"), where("assignedTo", "==", me.email)), (s) => { merge("mine", s); afterData(); }, onErr);
     return;
   }
   // Active orders (ninna raathri vi kooda) + ivvalti anni orders
   onSnapshot(query(collection(db, "orders"), where("status", "in", ACTIVE)), (s) => { merge("active", s); afterData(); }, onErr);
   onSnapshot(query(collection(db, "orders"), where("createdAt", ">=", startOfToday())), (s) => { merge("today", s); afterData(); }, onErr);
   onSnapshot(collection(db, "staff"), (s) => {
-    staff = s.docs.map((d) => ({ phone: d.id, ...d.data() })).filter((x) => x.active !== false && ["delivery", "team", "admin"].includes(x.role));
+    staff = s.docs.map((d) => ({ ...d.data(), email: d.id })).filter((x) => x.active !== false && ["delivery", "team", "admin", "owner"].includes(x.role));
     paintBoard();
   }, () => {});
 }
@@ -191,7 +191,7 @@ function paintStats() {
   if (!el) return;
   const all = todayList();
   const cnt = (sts) => all.filter((o) => sts.includes(o.status)).length;
-  const cod = all.filter((o) => o.status === "delivered" && o.paymentMethod === "cod" && (!isDelivery || o.assignedTo === me.phone));
+  const cod = all.filter((o) => o.status === "delivered" && o.paymentMethod === "cod" && (!isDelivery || o.assignedTo === me.email));
   const cash = cod.reduce((a, o) => a + Number(o.codCollected ?? o.total ?? 0), 0);
   el.innerHTML = isDelivery ? `
     <div class="card"><p class="muted">Pickup cheyali</p><div class="stat">${cnt(["accepted", "cooking", "ready"])}</div></div>
@@ -208,7 +208,7 @@ function paintStats() {
 function paintCod(all) {
   const el = document.getElementById("cod");
   if (!el) return;
-  const done = all.filter((o) => o.status === "delivered" && (!isDelivery || o.assignedTo === me.phone));
+  const done = all.filter((o) => o.status === "delivered" && (!isDelivery || o.assignedTo === me.email));
   if (!done.length) { el.hidden = true; return; }
   el.hidden = false;
   const by = {};
@@ -234,7 +234,7 @@ function paintBoard() {
   const all = todayList();
   let shown;
   if (isDelivery) {
-    shown = all.filter((o) => o.assignedTo === me.phone && (ACTIVE.includes(o.status) || o.status === "delivered"))
+    shown = all.filter((o) => o.assignedTo === me.email && (ACTIVE.includes(o.status) || o.status === "delivered"))
       .sort((a, b) => Number(DONE.includes(a.status)) - Number(DONE.includes(b.status)));
   } else {
     const tabsEl = document.getElementById("otabs");
@@ -265,14 +265,17 @@ function mapsLink(o) {
   return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(`${o.address}${o.landmark ? ", " + o.landmark : ""}, Kashinagar, Odisha`);
 }
 
-function assignOptions(o) {
-  const people = [
-    ...Object.entries(OWNERS).map(([phone, name]) => ({ phone, name, role: "owner" })),
-    ...staff
+function people() {
+  const all = [
+    ...Object.entries(OWNERS).map(([email, name]) => ({ email, name, role: "owner", phone: (staff.find((s) => s.email === email) || {}).phone || "" })),
+    ...staff.filter((s) => !OWNERS[s.email])
   ];
-  const uniq = people.filter((p, i) => people.findIndex((x) => x.phone === p.phone) === i);
-  return `<option value="">— Delivery evaru? —</option>` + uniq.map((p) =>
-    `<option value="${esc(p.phone)}" ${o.assignedTo === p.phone ? "selected" : ""}>${esc(p.name)}${p.phone === me.phone ? " (nenu)" : ""} · ${esc(p.role)}</option>`).join("");
+  return all.filter((p, i) => all.findIndex((x) => x.email === p.email) === i);
+}
+
+function assignOptions(o) {
+  return `<option value="">— Delivery evaru? —</option>` + people().map((p) =>
+    `<option value="${esc(p.email)}" ${o.assignedTo === p.email ? "selected" : ""}>${esc(p.name)}${p.email === me.email ? " (nenu)" : ""} · ${esc(p.role)}</option>`).join("");
 }
 
 function cardHTML(o) {
@@ -367,7 +370,7 @@ const AT = { accepted: "acceptedAt", cooking: "cookingAt", ready: "readyAt", pic
 
 async function setStatus(id, status, extra = {}) {
   const o = orders.get(id);
-  const data = { status, statusBy: me.name || me.phone, updatedAt: serverTimestamp(), [AT[status]]: serverTimestamp(), ...extra };
+  const data = { status, statusBy: me.name || me.email, updatedAt: serverTimestamp(), [AT[status]]: serverTimestamp(), ...extra };
   try {
     await updateDoc(doc(db, "orders", id), data);
     delete openPanel[id];
@@ -390,13 +393,13 @@ function onBoardClick(e) {
   } else if (b.dataset.set) {
     b.disabled = true;
     const extra = {};
-    if (b.dataset.set === "picked_up" && isDelivery && !o.assignedTo) Object.assign(extra, { assignedTo: me.phone, assignedName: me.name });
+    if (b.dataset.set === "picked_up" && isDelivery && !o.assignedTo) Object.assign(extra, { assignedTo: me.email, assignedName: me.name, assignedPhone: me.phone || "" });
     setStatus(id, b.dataset.set, extra);
   } else if (b.dataset.delivered) {
     if (!window.confirm(o.paymentMethod === "cod" ? `#${o.orderNo} delivered, ${rupees(o.total)} cash teesukunnara?` : `#${o.orderNo} delivered?`)) return;
     b.disabled = true;
     setStatus(id, "delivered", {
-      deliveredBy: me.name || me.phone,
+      deliveredBy: me.name || me.email,
       paymentStatus: "paid",
       codCollected: o.paymentMethod === "cod" ? Number(o.total) : 0
     });
@@ -418,13 +421,13 @@ async function onBoardChange(e) {
   const sel = e.target.closest("[data-assign]");
   if (!sel) return;
   const id = sel.dataset.assign;
-  const phone = sel.value;
-  const people = [...Object.entries(OWNERS).map(([p, name]) => ({ phone: p, name })), ...staff];
-  const p = people.find((x) => x.phone === phone);
+  const email = sel.value;
+  const p = people().find((x) => x.email === email);
   try {
     await updateDoc(doc(db, "orders", id), {
-      assignedTo: phone || null,
+      assignedTo: email || null,
       assignedName: p ? p.name : null,
+      assignedPhone: p ? p.phone || "" : null,
       updatedAt: serverTimestamp()
     });
     toast(p ? `Delivery: ${p.name}` : "Delivery assign teesesam");

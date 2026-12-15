@@ -12,7 +12,8 @@ export const ROLE_LABEL = {
   team: "Team",
   delivery: "Delivery",
   restaurant: "Restaurant",
-  customer: "Customer"
+  customer: "Customer",
+  none: "No access"
 };
 
 export function loadingHTML(text = "Loading…") {

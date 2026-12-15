@@ -295,3 +295,9 @@ select.input { appearance: auto; }
 .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .staff-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .staff-btns .btn { padding: 0 6px; font-size: 13px; }
+
+/* ---------- R1: staff security ---------- */
+.btn-google { background: #fff; color: var(--ink); border: 1.5px solid var(--line); min-height: 52px; gap: 10px; }
+.btn-google:hover { background: #F5F5F4; color: var(--ink); }
+.dev-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.dev-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 13px; background: var(--bg); border-radius: 10px; padding: 6px 8px; }

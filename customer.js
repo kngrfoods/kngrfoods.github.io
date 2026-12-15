@@ -686,7 +686,7 @@ function paintTrack(box, o) {
     ${o.assignedName && ["ready", "picked_up"].includes(o.status) ? `
     <section class="card rise d1 row" style="justify-content:space-between;gap:10px">
       <div><div class="muted" style="margin:0;font-size:13px">Delivery partner</div><div class="h3" style="margin:0">🛵 ${esc(o.assignedName)}</div></div>
-      ${o.assignedTo ? `<a class="btn btn-ghost btn-sm" href="tel:${esc(o.assignedTo)}">${icon("phone")} Call</a>` : ""}
+      ${o.assignedPhone ? `<a class="btn btn-ghost btn-sm" href="tel:${esc(o.assignedPhone)}">${icon("phone")} Call</a>` : ""}
     </section>` : ""}
 
     <section class="card rise d2">

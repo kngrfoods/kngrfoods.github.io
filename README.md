@@ -77,6 +77,16 @@ Kashinagar local restaurants nunchi food delivery app.
 4. `kngrfoods.github.io` → **New account** (peru, mobile, password, confirm) → home.
 5. Staff: same page kinda **Admin / Team / Restaurant** → OTP → vaalla panel ki automatic ga velthundhi.
 
+## R1 — Staff security (Gmail login + device approval + 8-digit PIN)
+
+1. Firebase → Authentication → Sign-in method → **Add new provider → Google → Enable** → support email `kngrfoods@gmail.com` → Save.
+2. Ee zip lo anni files upload → Commit (kotha file: `security.js`).
+3. Kotha `firestore.rules` paste → **Publish**.
+4. `kngrfoods.github.io` → kinda **Admin** → **Continue with Google** (Owner Gmail) → 8-digit PIN set.
+5. Admin → **Team** tab → Mani, Sidhartha, Sai Kumar ni vaalla Gmail tho add.
+6. Vaallu login ayyaka Team tab lo **Approve device** → vaallu PIN set chestharu.
+7. Patha "+91…" members list lo unte **Remove** cheyandi (avi OTP time vi).
+
 ## Files (evi emi chesthayi)
 
 | File | Pani |
@@ -88,7 +98,8 @@ Kashinagar local restaurants nunchi food delivery app.
 | `team.html` + `team.js` | Team & Delivery panel (live orders, sound alert, status, delivery, COD cash) |
 | `restaurant.html` + `restaurant.js` | Restaurant panel |
 | `firebase.js` | Firebase connection + Owner number |
-| `auth.js` | Phone OTP login + role check |
+| `auth.js` | Customer password login + staff Google login + role check |
+| `security.js` | Staff device approval + 8-digit PIN + auto lock |
 | `ui.js` | Common helpers (toast, topbar) |
 | `style.css` | Design (colours, buttons, animations) |
 | `icon.svg`, `manifest.json` | App icon, phone install |

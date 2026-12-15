@@ -1,11 +1,13 @@
-// KNGR Foods — Login (customer password + staff OTP) + role check
-// Customer: mobile + password (register / login). Staff (Admin, Team, Restaurant): mobile OTP.
+// KNGR Foods — Login (customer password + staff Google) + role check
+// Customer: mobile + password (register / login).
+// Staff (Owner, Admin, Team, Delivery, Restaurant): Google (Gmail) login → device approval → 8-digit PIN.
 
-import { auth, db, OWNERS, OWNER_PHONES } from "./firebase.js";
+import { auth, db, OWNERS, OWNER_EMAILS } from "./firebase.js";
 import {
-  RecaptchaVerifier, signInWithPhoneNumber, onAuthStateChanged, signOut,
+  onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup,
   createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { staffGate } from "./security.js";
 import { doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { esc, loadingHTML, brandHTML, isValidIndianMobile, ROLE_LABEL } from "./ui.js";
 
@@ -23,25 +25,26 @@ export function phoneOf(user) {
 }
 
 // ---------- Role ----------
-// owner: firebase.js lo OWNERS (OTP tho verify ayina number maatrame)
-// admin / team / delivery / restaurant: Firestore "staff" (OTP login, leka admin set chesina uid)
-// migatha andaru: customer
+// Google login: owner (firebase.js OWNERS) leka "staff/{gmail}" document lo role
+// Password login (mobile): customer
+const isGoogleUser = (user) => !!user && (user.providerData || []).some((p) => p.providerId === "google.com");
+
 export async function getRole(user) {
-  const phone = phoneOf(user);
-  const verified = !!user.phoneNumber;
-  if (verified && OWNER_PHONES.includes(phone)) return { role: "owner", name: OWNERS[phone] || "Owner", phone };
-  if (phone) {
+  if (isGoogleUser(user) && user.email) {
+    const email = user.email.toLowerCase();
+    if (OWNER_EMAILS.includes(email)) return { role: "owner", name: OWNERS[email], email, phone: "" };
     try {
-      const snap = await getDoc(doc(db, "staff", phone));
-      if (snap.exists()) {
+      const snap = await getDoc(doc(db, "staff", email));
+      if (snap.exists() && snap.data().active !== false) {
         const s = snap.data();
-        if (s.active !== false && (verified || s.uid === user.uid)) return { ...s, role: s.role, name: s.name, phone };
+        return { ...s, role: s.role, name: s.name, email, phone: s.phone || "" };
       }
     } catch (e) {
       console.warn("Role check failed:", e.code || e.message);
     }
+    return { role: "none", name: user.displayName || "", email, phone: "" };
   }
-  return { role: "customer", name: user.displayName || "", phone };
+  return { role: "customer", name: user.displayName || "", email: "", phone: phoneOf(user) };
 }
 
 export async function logout() {
@@ -66,7 +69,12 @@ export function startApp({ root, allowed = null, title, subtitle, onReady, panel
       renderNoAccess(root, who);
       return;
     }
-    onReady({ user, ...who });
+    const me = { user, ...who };
+    if (["owner", "admin", "team", "delivery", "restaurant"].includes(who.role)) {
+      staffGate(root, me, () => onReady(me));   // device approval + 8-digit PIN
+    } else {
+      onReady(me);
+    }
   });
 }
 
@@ -76,9 +84,9 @@ function renderNoAccess(root, who) {
     ${brandHTML()}
     <div class="card narrow">
       <h1 class="h2">Access ledhu</h1>
-      <p class="muted">Ee number (<b>${esc(who.phone)}</b>) ki ee panel open chese permission ledhu.
-      Mee role: <b>${esc(ROLE_LABEL[who.role] || who.role)}</b>.</p>
-      <p class="muted">Staff ayithe Admin ni adigi team lo add cheyamandi, tarvatha <b>OTP</b> tho login avvandi.</p>
+      <p class="muted">${who.email ? `Ee Gmail (<b>${esc(who.email)}</b>)` : `Ee account (<b>${esc(who.phone)}</b>)`} ki ee panel open chese permission ledhu.
+      ${who.role !== "none" ? `Mee role: <b>${esc(ROLE_LABEL[who.role] || who.role)}</b>.` : ""}</p>
+      <p class="muted">Staff ayithe Owner ni adigi mee <b>Gmail</b> ni Team lo add cheyamandi, tarvatha "Continue with Google" tho login avvandi.</p>
       <div class="row gap">
         <a class="btn btn-primary" href="./">Home ki vellandi</a>
         <button class="btn btn-ghost" data-logout type="button">Logout</button>
@@ -112,9 +120,6 @@ function friendlyError(e) {
 
 // ---------- Login screen ----------
 // mode: "all" (main link: customer + staff buttons) | "customer" | "staff"
-let verifier = null;
-let confirmation = null;
-
 const STAFF = {
   admin: { label: "Admin", page: "admin.html", title: "Admin login" },
   team: { label: "Team / Delivery", page: "team.html", title: "Team & Delivery login" },
@@ -262,14 +267,7 @@ function renderCustomer(root, opts) {
   });
 }
 
-// ----- Staff: OTP (Admin / Team / Restaurant) -----
-function resetVerifier(root) {
-  try { verifier && verifier.clear(); } catch (_) { /* ignore */ }
-  verifier = null;
-  const w = root.querySelector("#recaptcha-wrap");
-  if (w) w.innerHTML = '<div id="recaptcha-box"></div>';
-}
-
+// ----- Staff: Google login (Admin / Team / Restaurant) -----
 function renderStaff(root, key, opts, fromMain) {
   const info = STAFF[key] || { title: opts.title || "Staff login" };
   const box = root.querySelector("#lg-staff");
@@ -281,31 +279,14 @@ function renderStaff(root, key, opts, fromMain) {
   box.innerHTML = `
     ${fromMain ? `<button id="s-back" class="btn btn-ghost btn-sm" type="button" style="margin-bottom:6px">← Customer login</button>` : ""}
     <h1 class="h2">${esc(fromMain ? info.title : (opts.title || info.title))}</h1>
-    <p class="muted">${esc(opts.subtitle && !fromMain ? opts.subtitle : "Admin add chesina mobile number ki OTP vasthundhi.")}</p>
-    <form id="s-phone" class="stack" novalidate>
-      <label class="label" for="s-ph">Mobile number</label>
-      <div class="phone-row"><span class="phone-cc">+91</span>
-        <input id="s-ph" class="input" type="tel" inputmode="numeric" maxlength="10" autocomplete="tel-national" placeholder="10-digit number" required></div>
-      <button id="s-send" class="btn btn-primary btn-block" type="submit">Send OTP</button>
-    </form>
-    <form id="s-otp" class="stack" hidden novalidate>
-      <label class="label" for="s-code">OTP <b id="s-show"></b> ki vachindhi</label>
-      <input id="s-code" class="input otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••" required>
-      <button id="s-verify" class="btn btn-primary btn-block" type="submit">Verify &amp; Login</button>
-      <button id="s-change" class="btn btn-ghost btn-block" type="button">Change number</button>
-    </form>
+    <p class="muted">Owner add chesina <b>Gmail</b> tho maatrame login avuthundhi. Tarvatha device check + 8-digit PIN.</p>
+    <button id="g-go" class="btn btn-google btn-block" type="button">
+      <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3 0 5.8 1.1 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3 0 5.8 1.1 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+      Continue with Google
+    </button>
     <p id="s-err" class="err" role="alert"></p>`;
 
   const $ = (id) => box.querySelector("#" + id);
-  const err = (m) => { $("s-err").textContent = m || ""; };
-  const busy = (btn, on, label) => {
-    btn.disabled = on;
-    btn.innerHTML = on ? '<span class="spinner spinner-sm" aria-hidden="true"></span> Please wait…' : label;
-  };
-  $("s-ph").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 10); });
-  $("s-code").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6); });
-  $("s-ph").focus();
-
   if (fromMain) {
     $("s-back").addEventListener("click", () => {
       box.hidden = true;
@@ -313,58 +294,27 @@ function renderStaff(root, key, opts, fromMain) {
       if (pick) pick.hidden = false;
     });
   }
-
-  $("s-phone").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    err("");
-    const d = $("s-ph").value.trim();
-    if (!isValidIndianMobile(d)) return err("Sariaina 10-digit mobile number ivvandi.");
-    const btn = $("s-send");
-    busy(btn, true);
+  $("g-go").addEventListener("click", async () => {
+    $("s-err").textContent = "";
+    const btn = $("g-go");
+    btn.disabled = true;
     try {
-      if (!verifier) verifier = new RecaptchaVerifier(auth, "recaptcha-box", { size: "invisible" });
-      confirmation = await signInWithPhoneNumber(auth, "+91" + d, verifier);
-      $("s-show").textContent = "+91 " + d;
-      $("s-phone").hidden = true;
-      $("s-otp").hidden = false;
-      $("s-code").focus();
-    } catch (ex) {
-      console.error(ex);
-      err(friendlyError(ex));
-      resetVerifier(root);
-    } finally {
-      busy(btn, false, "Send OTP");
-    }
-  });
-
-  $("s-otp").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    err("");
-    const code = $("s-code").value.trim();
-    if (code.length !== 6) return err("6-digit OTP type cheyandi.");
-    const btn = $("s-verify");
-    busy(btn, true);
-    try {
-      // Main link nunchi vachina staff ni login tarvatha vaalla panel ki pampistham
       if (fromMain && STAFF[key]) {
         try { sessionStorage.setItem("kngr_go", STAFF[key].page); } catch (_) { /* ignore */ }
       }
-      await confirmation.confirm(code);
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      await signInWithPopup(auth, provider);
     } catch (ex) {
       console.error(ex);
       try { sessionStorage.removeItem("kngr_go"); } catch (_) { /* ignore */ }
-      err(friendlyError(ex));
-      busy(btn, false, "Verify &amp; Login");
+      const c = ex.code || "";
+      $("s-err").textContent = c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request" ? "Google window close chesaru. Malli try cheyandi."
+        : c === "auth/popup-blocked" ? "Browser popup block chesindhi. Popups allow chesi malli try cheyandi (Chrome lo open cheyandi)."
+        : c === "auth/operation-not-allowed" ? "Firebase lo Google sign-in enable avvaledhu."
+        : c === "auth/unauthorized-domain" ? "Ee website Firebase Authorized domains lo ledhu."
+        : friendlyError(ex);
+      btn.disabled = false;
     }
-  });
-
-  $("s-change").addEventListener("click", () => {
-    err("");
-    confirmation = null;
-    resetVerifier(root);
-    $("s-code").value = "";
-    $("s-otp").hidden = true;
-    $("s-phone").hidden = false;
-    $("s-ph").focus();
   });
 }

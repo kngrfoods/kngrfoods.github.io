@@ -1,8 +1,8 @@
 rules_version = '2';
 
-// KNGR Foods — Firestore security rules (Part 0–3 + password login)
+// KNGR Foods — Firestore security rules (R1: staff Google login + device approval + PIN)
 // Ee text motham Firebase console → Firestore Database → Rules tab lo paste chesi "Publish" cheyandi.
-// Owner number marchali ante kinda isOwner() lo + js/firebase.js lo rendu chotla marchali.
+// Owner Gmail marchali ante kinda isOwner() lo + firebase.js lo OWNERS rendu chotla marchali.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -11,38 +11,39 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // OTP tho verify ayina phone
-    function hasVerifiedPhone() {
-      return signedIn() && ('phone_number' in request.auth.token);
-    }
-
-    // Mobile number: OTP login → phone_number; password login → 919776933614@kngrfoods.app nunchi
+    // ----- Customers: mobile + password (919776933614@kngrfoods.app) -----
     function myPhone() {
-      return hasVerifiedPhone()
-        ? request.auth.token.phone_number
-        : ((signedIn() && ('email' in request.auth.token)
-            && request.auth.token.email.matches('^91[6-9][0-9]{9}@kngrfoods[.]app$'))
-            ? '+' + request.auth.token.email.split('@')[0]
-            : 'none');
+      return (signedIn() && ('email' in request.auth.token)
+              && request.auth.token.email.matches('^91[6-9][0-9]{9}@kngrfoods[.]app$'))
+        ? '+' + request.auth.token.email.split('@')[0]
+        : 'none';
     }
 
-    // Owner: OTP tho verify ayina number maatrame (password tho kaadhu — safety)
+    // ----- Staff: Google (Gmail) login maatrame, email verify ayi undali -----
+    function isGoogle() {
+      return signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function myEmail() {
+      return isGoogle() ? request.auth.token.email.lower() : 'none';
+    }
+
+    // Owners (javajiramakrishna5 — setup kosam temporary, tarvatha teeseyali)
     function isOwner() {
-      return hasVerifiedPhone() && request.auth.token.phone_number in ['+917735436363'];
+      return isGoogle() && myEmail() in ['savananaveenkumar@gmail.com', 'javajiramakrishna5@gmail.com'];
     }
 
     function staffPath() {
-      return /databases/$(database)/documents/staff/$(myPhone());
+      return /databases/$(database)/documents/staff/$(myEmail());
     }
 
-    // Staff: OTP login, leka admin set chesina uid (password account) match avvali
     function isStaff(role) {
-      return signedIn()
-        && myPhone() != 'none'
+      return isGoogle()
         && exists(staffPath())
         && get(staffPath()).data.active == true
-        && get(staffPath()).data.role == role
-        && (hasVerifiedPhone() || get(staffPath()).data.get('uid', '') == request.auth.uid);
+        && get(staffPath()).data.role == role;
     }
 
     function isAdmin() {
@@ -53,17 +54,40 @@ service cloud.firestore {
       return isAdmin() || isStaff('team');
     }
 
-    // ---------- Staff (admin / team / delivery / restaurant) ----------
-    // Document ID = +91 phone number
-    match /staff/{phone} {
-      // Team delivery assign cheyadaniki list chudagalaru
-      allow read: if isTeam() || (signedIn() && myPhone() == phone);
-      // Owner evarinaina add/marchagaladu. Admin -> admin role kaani vaallani maatrame.
+    // ---------- Staff (Document ID = Gmail) ----------
+    match /staff/{email} {
+      // Team delivery assign cheyadaniki list chudagalaru; prathi member thana doc chudochu
+      allow read: if isTeam() || myEmail() == email;
+
+      // Owner evarinaina add/marchagaladu. Admin → team / delivery / restaurant maatrame.
       allow create, update: if isOwner()
         || (isAdmin()
             && request.resource.data.role in ['team', 'delivery', 'restaurant']
-            && (resource == null || resource.data.role != 'admin'));
-      allow delete: if isOwner() || (isAdmin() && resource.data.role != 'admin');
+            && (resource == null || resource.data.role in ['team', 'delivery', 'restaurant']));
+
+      // Member first login lo thana PIN set cheyochu (PIN already unte marchaleru — reset Owner/Admin chestharu)
+      allow update: if myEmail() == email
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinHash', 'pinSalt', 'pinSetAt'])
+        && resource.data.get('pinHash', '') == '';
+
+      allow delete: if isOwner() || (isAdmin() && resource.data.role in ['team', 'delivery', 'restaurant']);
+
+      // ----- Devices: kotha device "pending" ga register; Owner/Admin approve -----
+      match /devices/{deviceId} {
+        allow read: if myEmail() == email || isAdmin();
+        allow create: if (myEmail() == email && request.resource.data.approved == false) || isOwner();
+        // Member thana device "lastSeenAt" maatrame update cheyochu
+        allow update: if (myEmail() == email
+                          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeenAt']))
+          || isOwner()
+          || (isAdmin() && myEmail() != email);
+        allow delete: if isOwner() || (isAdmin() && myEmail() != email);
+      }
+    }
+
+    // Admin panel lo anni pending devices okkasari chudadaniki
+    match /{path=**}/devices/{deviceId} {
+      allow read: if isAdmin();
     }
 
     // ---------- Customers ----------
@@ -110,7 +134,7 @@ service cloud.firestore {
       // Customer thana orders maatrame; team andari orders chudochu
       allow read: if signedIn() && (resource.data.uid == request.auth.uid
         || isTeam()
-        || (isStaff('delivery') && resource.data.assignedTo == myPhone()));
+        || (isStaff('delivery') && resource.data.assignedTo == myEmail()));
 
       // Customer kotha order (Phase 1: COD maatrame)
       allow create: if signedIn()
@@ -129,7 +153,7 @@ service cloud.firestore {
       // customer "placed" lo unnappude cancel cheyochu
       allow update: if isTeam()
         || (isStaff('delivery')
-            && resource.data.assignedTo == myPhone()
+            && resource.data.assignedTo == myEmail()
             && request.resource.data.status in ['picked_up', 'delivered']
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
                  ['status', 'statusBy', 'updatedAt', 'pickedAt', 'deliveredAt', 'deliveredBy', 'paymentStatus', 'codCollected']))
