@@ -1,12 +1,14 @@
-// KNGR Foods — Admin panel (Part 0: dashboard + team management)
-// Part 1 lo Restaurants, Menu, Settings, Reports tabs ikkada add avuthayi.
+// KNGR Foods — Admin panel
+// Part 0: dashboard + team management | Part 1: restaurants, menu, settings
 
 import { startApp } from "./auth.js";
 import { db, OWNERS, OWNER_PHONES } from "./firebase.js";
 import {
   collection, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { esc, topbarHTML, toast, ROLE_LABEL, isValidIndianMobile, formatPhone } from "./ui.js";
+import { esc, topbarHTML, toast, ROLE_LABEL, isValidIndianMobile, formatPhone, isOpenNow } from "./ui.js";
+import { startRestaurants, renderRestaurants, getRestaurants } from "./admin-restaurants.js";
+import { renderSettings } from "./admin-settings.js";
 
 const root = document.getElementById("app");
 let me = null;
@@ -22,13 +24,14 @@ startApp({
     me = who;
     renderShell();
     listenStaff();
+    startRestaurants(() => { if (current === "dashboard") renderView(); });
   }
 });
 
 const TABS = [
   ["dashboard", "Dashboard"],
+  ["restaurants", "Restaurants & Menu"],
   ["team", "Team"],
-  ["restaurants", "Restaurants"],
   ["settings", "Settings"]
 ];
 let current = "dashboard";
@@ -56,8 +59,8 @@ function renderView() {
   const v = document.getElementById("view");
   if (current === "dashboard") v.innerHTML = dashboardHTML();
   else if (current === "team") { v.innerHTML = teamHTML(); bindTeam(); }
-  else if (current === "restaurants") v.innerHTML = soonHTML("Restaurants & Menu", "Part 1 lo: restaurants add/edit, menu items, prices, photos, open/close.");
-  else v.innerHTML = soonHTML("Settings", "Part 1 lo: delivery charge, COD limit, app timings, offers.");
+  else if (current === "restaurants") renderRestaurants(v);
+  else renderSettings(v);
 }
 
 function soonHTML(title, text) {
@@ -67,11 +70,13 @@ function soonHTML(title, text) {
 // ---------- Dashboard ----------
 function dashboardHTML() {
   const count = (r) => staff.filter((s) => s.role === r && s.active !== false).length;
+  const rs = getRestaurants();
+  const openNow = rs.filter((r) => isOpenNow(r)).length;
   return `
   <div class="grid">
-    <div class="card rise"><p class="muted">Team members</p><div class="stat" id="st-team">${count("team") + count("admin")}</div></div>
-    <div class="card rise d1"><p class="muted">Delivery</p><div class="stat">${count("delivery")}</div></div>
-    <div class="card rise d2"><p class="muted">Restaurants (logins)</p><div class="stat">${count("restaurant")}</div></div>
+    <div class="card rise"><p class="muted">Restaurants</p><div class="stat">${rs.length}</div><p class="muted" style="margin:4px 0 0">${openNow} open now</p></div>
+    <div class="card rise d1"><p class="muted">Team members</p><div class="stat" id="st-team">${count("team") + count("admin")}</div></div>
+    <div class="card rise d2"><p class="muted">Delivery</p><div class="stat">${count("delivery")}</div></div>
     <div class="card card-dark rise d3"><p class="muted"><span class="live-dot"></span>&nbsp; Ivvala orders</p><div class="stat">—</div><p class="muted" style="margin:4px 0 0">Part 2 tarvatha live</p></div>
   </div>
   <div class="soon rise d4" style="margin-top:14px">

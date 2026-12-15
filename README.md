@@ -40,12 +40,21 @@ Kashinagar local restaurants nunchi food delivery app.
 
 ---
 
+## Part 1 — Restaurants, Menu, Settings
+
+1. `admin.js`, `admin-restaurants.js`, `admin-settings.js`, `ui.js`, `style.css`, `firestore.rules`, `README.md` upload → Commit.
+2. Kotha `firestore.rules` text ni Firebase → Firestore → Rules lo paste → **Publish** (idhi cheyakapothe save avvadhu).
+3. `admin.html` → **Restaurants & Menu** tab → restaurant add → **Menu** → items add.
+4. **Settings** tab → delivery charge, minimum order, COD limit → Save.
+
 ## Files (evi emi chesthayi)
 
 | File | Pani |
 |---|---|
 | `index.html` + `customer.js` | Customer app |
-| `admin.html` + `admin.js` | Admin panel |
+| `admin.html` + `admin.js` | Admin panel (tabs, dashboard, team) |
+| `admin-restaurants.js` | Admin: restaurants & menu |
+| `admin-settings.js` | Admin: delivery charge, COD limit, app ON/OFF |
 | `team.html` + `team.js` | Team & Delivery panel |
 | `restaurant.html` + `restaurant.js` | Restaurant panel |
 | `firebase.js` | Firebase connection + Owner number |

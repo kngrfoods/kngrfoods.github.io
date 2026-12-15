@@ -61,3 +61,31 @@ export function formatPhone(p) {
   const d = String(p || "").replace(/^\+91/, "");
   return d.length === 10 ? `+91 ${d.slice(0, 5)} ${d.slice(5)}` : p;
 }
+
+// ---------- Time helpers (restaurant timings) ----------
+// "23:00" -> "11:00 PM"
+export function to12h(t) {
+  if (!t || !/^\d{1,2}:\d{2}$/.test(t)) return "";
+  let [h, m] = t.split(":").map(Number);
+  const ap = h >= 12 ? "PM" : "AM";
+  h = h % 12 || 12;
+  return `${h}:${String(m).padStart(2, "0")} ${ap}`;
+}
+
+function minutesOf(t) {
+  const [h, m] = String(t || "0:0").split(":").map(Number);
+  return h * 60 + m;
+}
+
+// Restaurant ippudu open aa? (shop switch ON + timings lopala)
+export function isOpenNow(r, now = new Date()) {
+  if (!r || r.isOpen === false) return false;
+  if (!r.openTime || !r.closeTime) return true;
+  const cur = now.getHours() * 60 + now.getMinutes();
+  const o = minutesOf(r.openTime), c = minutesOf(r.closeTime);
+  return o <= c ? cur >= o && cur < c : cur >= o || cur < c; // raathri dhaati open unna support
+}
+
+export function rupees(n) {
+  return "₹" + Number(n || 0).toLocaleString("en-IN");
+}
