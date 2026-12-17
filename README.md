@@ -133,3 +133,9 @@ Kashinagar local restaurants nunchi food delivery app.
 3. Admin → **Settings**: Lunch / Dinner slot timings, packing, COD ON/limit check chesi **Save settings** okkasari nokkandi.
 4. Admin → **Offers & Coupons** lo coupons create cheyandi.
 5. Admin → Restaurants → Edit lo prathi restaurant ki Lunch/Dinner ON/OFF, custom last order time.
+
+## R3.5 — Customer Gmail login, profile, favourites, help (Dec 2026)
+1. Zip lo anni files GitHub lo upload (marinavi: auth.js, customer.js, admin-settings.js, style.css, firestore.rules).
+2. **firestore.rules** Firebase lo paste chesi **Publish** (Gmail customers orders kosam — idhi lekapothe vaalla orders fail).
+3. Admin → Settings: WhatsApp number, support email, business address (PIN code tho) ichi Save.
+4. Policies pages (Terms, Privacy, Refund, Delivery, Contact) Cashfree approval ki kavali — okasari chadivi, marpulu unte cheppandi.

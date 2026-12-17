@@ -3,12 +3,15 @@
 // Login kevalam order pettetappudu maatrame adugutham (browse cheyadaniki login avasaram ledhu).
 
 import { auth, db } from "./firebase.js";
-import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  collection, collectionGroup, doc, getDoc, setDoc, addDoc, updateDoc, onSnapshot, query, where, serverTimestamp, increment
+  onAuthStateChanged, signOut, GoogleAuthProvider, linkWithPopup, EmailAuthProvider,
+  reauthenticateWithCredential, updatePassword, deleteUser
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {
+  collection, collectionGroup, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, increment
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { renderLogin, phoneOf } from "./auth.js";
-import { esc, toast, to12h, isOpenNow, rupees, formatPhone, loadingHTML, DEFAULT_AREAS, SLOT_KEYS, minutesOf, dateKey, dayLabel, slotText } from "./ui.js";
+import { renderLogin, phoneOf, isGoogleUser, GOOGLE_SVG, googleError } from "./auth.js";
+import { esc, toast, to12h, isOpenNow, rupees, formatPhone, loadingHTML, isValidIndianMobile, DEFAULT_AREAS, SLOT_KEYS, minutesOf, dateKey, dayLabel, slotText } from "./ui.js";
 import { mergeSettings } from "./admin-settings.js";
 
 const root = document.getElementById("app");
@@ -126,6 +129,7 @@ onAuthStateChanged(auth, async (user) => {
       if (!S.profile?.name && user.displayName) S.profile = { ...(S.profile || {}), name: user.displayName };
     }
     if (pendingDetails) { S.profile = { ...(S.profile || {}), ...pendingDetails }; pendingDetails = null; }
+    if (!prefApplied && S.profile && S.profile.foodPref === "veg") { S.vegOnly = true; prefApplied = true; }
     unsubOrders = onSnapshot(query(collection(db, "orders"), where("uid", "==", user.uid)), (snap) => {
       S.orders = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
         .sort((a, b) => (b.createdAt?.seconds || 9e12) - (a.createdAt?.seconds || 9e12));
@@ -140,7 +144,7 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 // ---------------------------------------------------------------------
-// Router: #/  #/r/<id>  #/cart  #/orders  #/order/<id>  #/bill/<id>  #/profile  #/login/<next>
+// Router: #/  #/r/<id>  #/cart  #/orders  #/order/<id>  #/bill/<id>  #/profile  #/help  #/policy/<key>  #/login/<next>
 // ---------------------------------------------------------------------
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
@@ -150,6 +154,9 @@ window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); }
 
 let lastRoute = "";
 let authReady = false;
+// Customer mobile: password account lo login number, Google account lo profile lo ichina number
+function custPhone() { return phoneOf(S.user) || ((S.profile || {}).phone || ""); }
+let prefApplied = false;
 function guestOK() { try { return sessionStorage.getItem("kngr_guest") === "1"; } catch (_) { return false; } }
 
 function render() {
@@ -158,6 +165,7 @@ function render() {
   lastRoute = r.name + "/" + r.arg;
   if (!authReady) { root.innerHTML = loadingHTML(); return; }
   if (r.name === "login") return renderLoginRoute(r.arg);
+  if (S.user && !custPhone()) return renderPhoneSetup();
   if (!S.user && !guestOK()) return renderWelcomeLogin();
   shell();
   const screen = document.getElementById("screen");
@@ -167,6 +175,8 @@ function render() {
   else if (r.name === "order") renderTrack(screen, r.arg);
   else if (r.name === "bill") renderBillPage(screen, r.arg);
   else if (r.name === "profile") renderProfile(screen);
+  else if (r.name === "help") renderHelp(screen);
+  else if (r.name === "policy") renderPolicy(screen, r.arg);
   else renderHome(screen);
   paintCartBar();
   paintNav(r.name);
@@ -176,12 +186,19 @@ function render() {
 function refresh() {
   const r = route();
   if (r.name === "login" || !authReady || (!S.user && !guestOK())) return;
+  if (S.user && !custPhone()) return;   // phone setup form type chesthunnappudu disturb cheyakunda
   if (!document.getElementById("screen")) return render();
   if (r.name === "cart") {
     if (!document.getElementById("co-wrap")) return render();
     paintCartLines(); paintSlots(); paintAddrList(); paintCoupons(); paintBill(); paintPay(); paintCartBar(); return;
   }
-  if (r.name === "profile" || r.name === "order") { paintCartBar(); return; }
+  if (r.name === "order" || r.name === "policy") { paintCartBar(); return; }
+  if (r.name === "profile") {
+    // Type chesthunnappudu / details open unnappudu disturb cheyakunda
+    const a = document.activeElement;
+    const busy = (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || document.querySelector("#screen details[open]");
+    if (busy) { paintCartBar(); return; }
+  }
   if (r.name === "home") {
     // Search type chesthunnappudu input poakunda sections maatrame
     if (document.getElementById("home-sections")) { paintLiveOrder(); paintHomeSections(); paintCartBar(); return; }
@@ -204,7 +221,7 @@ function shell() {
 
 function paintNav(name) {
   document.querySelectorAll("[data-nav]").forEach((a) => {
-    const on = a.dataset.nav === name || ((name === "order" || name === "bill") && a.dataset.nav === "orders") || (name === "r" && a.dataset.nav === "home");
+    const on = a.dataset.nav === name || ((name === "order" || name === "bill") && a.dataset.nav === "orders") || (name === "r" && a.dataset.nav === "home") || ((name === "help" || name === "policy") && a.dataset.nav === "profile");
     a.classList.toggle("on", on);
     if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
@@ -338,6 +355,7 @@ function paintHomeSections() {
       <div id="cats" class="chips"></div>
     </section>
     ${specials.length ? hScroll("🔥 Today's Special", specials.slice(0, 12).map(foodCard).join(""), "d2") : ""}
+    ${favRestsHome().length ? hScroll("❤️ Mee favourites", favRestsHome().map(featuredCard).join(""), "d2") : ""}
     ${recent.length ? hScroll("🔁 Recently ordered", recent.map(foodCard).join(""), "d2") : ""}
     ${featured.length ? hScroll("⭐ Featured restaurants", featured.map(featuredCard).join(""), "d3") : ""}
     ${best.length ? hScroll("👍 Recommended for you", best.slice(0, 12).map(foodCard).join(""), "d3") : ""}
@@ -349,6 +367,8 @@ function paintHomeSections() {
   paintRestList();
   startBanners();
 }
+
+function favRestsHome() { return favList("favRests").map((id) => S.restaurants.find((r) => r.id === id)).filter(Boolean); }
 
 function hScroll(title, inner, d) {
   return `<section class="rise ${d}"><h2 class="c-h">${title}</h2><div class="hscroll">${inner}</div></section>`;
@@ -612,6 +632,7 @@ function renderRestaurant(el, rid) {
   <div class="r-cover rise" style="background:${tint(r.name)}">
     ${r.coverUrl ? `<img src="${esc(r.coverUrl)}" alt="" loading="lazy">` : ""}
     <a class="icon-btn" href="#/" aria-label="Back">${icon("back")}</a>
+    <span class="r-fav">${heartHTML("favRests", r.id, r.name)}</span>
   </div>
   <section class="r-info card rise d1">
     <div class="r-logo" style="background:${tint(r.name)}">${r.logoUrl ? `<img src="${esc(r.logoUrl)}" alt="">` : `<span>${esc(initials(r.name))}</span>`}</div>
@@ -677,7 +698,7 @@ function itemRow(it, open) {
         ${it.bestseller ? '<span class="tag-best">★ Bestseller</span>' : ""}
         ${it.special ? '<span class="tag-special">Today\'s Special</span>' : ""}
       </div>
-      <strong style="font-size:16px">${esc(it.name)}</strong>
+      <div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap"><strong style="font-size:16px">${esc(it.name)}</strong>${heartHTML("favItems", it.id, it.name)}</div>
       <span class="price">${rupees(it.price)}</span>
       ${it.description ? `<span class="muted" style="margin:0;font-size:13px">${esc(it.description)}</span>` : ""}
     </div>
@@ -1182,7 +1203,7 @@ function bindCheckout() {
       const b = bill();
       const again = checkoutProblem();
       if (again) { done(); return err(again); }
-      const phone = phoneOf(S.user);
+      const phone = custPhone();
 
       // Address book update (max 6)
       let list = addresses().filter((a) => a.id !== addr.id);
@@ -1459,22 +1480,81 @@ function renderProfile(el) {
   const p = S.profile || {};
   const list = addresses();
   const areas = S.home.areas || [];
+  const g = S.user && isGoogleUser(S.user);
+  const hasPw = S.user && (S.user.providerData || []).some((x) => x.providerId === "password");
+  const done = S.orders.filter((o) => o.status === "delivered");
+  const spent = done.reduce((a, o) => a + Number(o.total || 0), 0);
+  const saved = done.reduce((a, o) => a + Number(o.discount || 0), 0);
+  const photo = p.photoURL || (S.user && S.user.photoURL) || "";
+  const email = p.email || (g && S.user.email && !/@kngrfoods\.app$/.test(S.user.email) ? S.user.email : "") || "";
+  const favR = favList("favRests").map((id) => S.restaurants.find((r) => r.id === id)).filter(Boolean);
+  const favI = favList("favItems").map((id) => S.items.find((i) => i.id === id)).filter(Boolean);
+
   el.innerHTML = `
   <header class="c-head"><h1 class="h2" style="margin:0">Profile</h1></header>
   <div class="c-pad stack">
     ${!S.user ? `<div class="soon">Login ayithe mee address save avuthundhi, orders track cheyochu.<br><a class="btn btn-primary" style="margin-top:12px" href="#/login/profile">Login</a></div>` : `
-    <section class="card card-dark rise">
-      <p class="muted" style="margin:0">Namaskaram 👋</p>
-      <h2 class="h1" style="margin:4px 0">${esc(p.name || "Friend")}</h2>
-      <p class="muted" style="margin:0">${esc(formatPhone(phoneOf(S.user)))}</p>
+    <section class="card card-dark rise pf-head">
+      <div class="pf-ava">${photo ? `<img src="${esc(photo)}" alt="" referrerpolicy="no-referrer">` : `<span>${esc(initials(p.name || "K F"))}</span>`}</div>
+      <div style="min-width:0">
+        <p class="muted" style="margin:0">Namaskaram 👋</p>
+        <h2 class="h1" style="margin:2px 0">${esc(p.name || "Friend")}</h2>
+        <p class="muted" style="margin:0;font-size:13px">${esc(formatPhone(custPhone()))}${email ? " · " + esc(email) : ""}</p>
+      </div>
     </section>
+    <section class="pf-stats rise d1">
+      <div><b>${done.length}</b><small>Orders</small></div>
+      <div><b>${rupees(spent)}</b><small>Spent</small></div>
+      <div><b>${rupees(saved)}</b><small>Saved 🎉</small></div>
+    </section>
+
     <form id="pf" class="card stack rise d1" novalidate>
+      <h2 class="h3">Mee details</h2>
       <label class="label" for="pf-name">Peru</label>
-      <input id="pf-name" class="input" maxlength="40" value="${esc(p.name || "")}">
-      <button class="btn btn-primary btn-block" type="submit">Save name</button>
+      <input id="pf-name" class="input" maxlength="40" autocomplete="name" value="${esc(p.name || "")}">
+      <label class="label" for="pf-phone">Mobile number</label>
+      <div class="phone-row"><span class="phone-cc">+91</span>
+        <input id="pf-phone" class="input" type="tel" inputmode="numeric" maxlength="10" value="${esc(custPhone().replace(/^\+91/, ""))}" ${hasPw ? "disabled" : ""}></div>
+      ${hasPw ? `<p class="muted" style="margin:0;font-size:12px">Login number marchalemu. Vere number kosam kinda "Alternate phone" ivvandi.</p>` : ""}
+      <label class="label" for="pf-alt">Alternate phone (optional)</label>
+      <div class="phone-row"><span class="phone-cc">+91</span>
+        <input id="pf-alt" class="input" type="tel" inputmode="numeric" maxlength="10" value="${esc((p.altPhone || "").replace(/^\+91/, ""))}" placeholder="Intlo vere number"></div>
+      <label class="label" for="pf-email">Email (optional)</label>
+      <input id="pf-email" class="input" type="email" maxlength="60" autocomplete="email" value="${esc(email)}" ${g && email ? "readonly" : ""} placeholder="name@gmail.com">
+      <div class="row-2">
+        <div class="stack"><label class="label" for="pf-dob">Birthday 🎂</label>
+          <input id="pf-dob" class="input" type="date" max="${dateKey()}" value="${esc(p.dob || "")}"></div>
+        <div class="stack"><label class="label" for="pf-food">Food preference</label>
+          <select id="pf-food" class="input">
+            <option value="all" ${p.foodPref !== "veg" ? "selected" : ""}>Veg + Non-veg</option>
+            <option value="veg" ${p.foodPref === "veg" ? "selected" : ""}>🟢 Veg only</option>
+          </select></div>
+      </div>
+      <p class="muted" style="margin:0;font-size:12px">Birthday roju special offer vasthundhi. Veg only select chesthe app lo veg items maatrame mundhu chupistham.</p>
+      <button class="btn btn-primary btn-block" type="submit">Save details</button>
+      <p id="pf-err" class="err" role="alert"></p>
     </form>
+
     <section class="card stack rise d2">
-      <h2 class="h3">Saved addresses</h2>
+      <h2 class="h3">❤️ Favourites</h2>
+      ${!favR.length && !favI.length ? `<p class="muted" style="margin:0;font-size:13px">Restaurant / dish pakkana ♡ nokkithe ikkada save avuthundhi.</p>` : ""}
+      ${favR.map((r) => `
+        <div class="fav-row">
+          <a href="#/r/${esc(r.id)}" class="fav-link"><span class="fav-ic" style="background:${tint(r.name)}">${esc(initials(r.name))}</span><span><b>${esc(r.name)}</b><small>${esc(r.tagline || "Restaurant")}</small></span></a>
+          <button class="heart on" type="button" data-fav="favRests" data-id="${esc(r.id)}" aria-label="Remove favourite">❤️</button>
+        </div>`).join("")}
+      ${favI.map((i) => {
+        const r = S.restaurants.find((x) => x.id === i.rid);
+        return `
+        <div class="fav-row">
+          <a href="#/r/${esc(i.rid)}" class="fav-link"><span class="fav-ic" style="background:${tint(i.name)}">${esc(initials(i.name))}</span><span><b>${esc(i.name)}</b><small>${rupees(i.price)} · ${esc(r ? r.name : "")}</small></span></a>
+          <button class="heart on" type="button" data-fav="favItems" data-id="${esc(i.id)}" aria-label="Remove favourite">❤️</button>
+        </div>`;
+      }).join("")}
+    </section>
+
+    <section class="card stack rise d2">
+      <h2 class="h3">📍 Saved addresses</h2>
       <div id="pf-addrs" class="stack" style="gap:8px">
         ${list.length ? list.map((a) => `
           <div class="addr-opt ${a.id === (p.defaultAddr || list[0].id) ? "on" : ""}">
@@ -1503,29 +1583,82 @@ function renderProfile(el) {
         </div>
       </details>
     </section>
-    <button id="pf-out" class="btn btn-ghost btn-block" type="button">Logout</button>`}
-    ${S.settings.supportPhone ? `<a class="btn btn-ghost btn-block" href="tel:${esc(S.settings.supportPhone)}">${icon("phone")} KNGR Foods support</a>` : ""}
+
+    <section class="card stack rise d3">
+      <h2 class="h3">🔐 Account</h2>
+      ${!g ? `
+      <button id="pf-link" class="btn btn-google btn-block" type="button">${GOOGLE_SVG} Google account link cheyi</button>
+      <p class="muted" style="margin:0;font-size:12px">Link chesthe password marchipoyina "Continue with Google" tho login avvochu.</p>` :
+      `<p class="muted" style="margin:0;font-size:13px">✓ Google account tho login ayyaru${hasPw ? " (password kuda undhi)" : ""}.</p>`}
+      ${hasPw ? `
+      <details class="more">
+        <summary>Password marchu</summary>
+        <form id="pw-form" class="stack" style="margin-top:8px" novalidate>
+          <label class="label" for="pw-old">Ippati password</label>
+          <input id="pw-old" class="input" type="password" autocomplete="current-password">
+          <label class="label" for="pw-new">Kotha password (kanisam 6)</label>
+          <input id="pw-new" class="input" type="password" autocomplete="new-password">
+          <label class="label" for="pw-new2">Kotha password malli</label>
+          <input id="pw-new2" class="input" type="password" autocomplete="new-password">
+          <button class="btn btn-primary btn-block" type="submit">Change password</button>
+          <p id="pw-err" class="err" role="alert"></p>
+        </form>
+      </details>` : ""}
+      <button id="pf-out" class="btn btn-ghost btn-block" type="button">Logout</button>
+    </section>`}
+
+    <section class="card stack rise d3">
+      <h2 class="h3">🙋 Help &amp; support</h2>
+      <div class="help-grid">
+        ${waLink() ? `<a class="btn btn-ghost" href="${waLink()}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ""}
+        ${S.settings.supportPhone ? `<a class="btn btn-ghost" href="tel:${esc(S.settings.supportPhone)}">${icon("phone", 16)} Call</a>` : ""}
+        <a class="btn btn-ghost" href="#/help">❓ FAQ</a>
+      </div>
+      <div class="policy-links">
+        <a href="#/policy/terms">Terms</a> · <a href="#/policy/privacy">Privacy</a> · <a href="#/policy/refund">Refund &amp; cancellation</a> · <a href="#/policy/delivery">Delivery</a> · <a href="#/policy/contact">Contact us</a>
+      </div>
+    </section>
+
+    ${S.user ? `<button id="pf-del" class="btn btn-ghost btn-block btn-sm danger-text" type="button">Delete my account</button>` : ""}
+    <p class="muted" style="margin:0;text-align:center;font-size:12px">KNGR Foods · Kashinagar</p>
   </div>`;
   if (!S.user) return;
 
+  const $ = (id) => document.getElementById(id);
+  const clean = (arr) => arr.map((a) => ({ id: a.id, label: a.label || "Home", area: a.area || "", address: a.address || "", landmark: a.landmark || "", lat: a.lat ?? null, lng: a.lng ?? null }));
   const saveProfile = async (extra, msg) => {
-    const data = { name: (S.profile || {}).name || "", phone: phoneOf(S.user), ...extra, updatedAt: serverTimestamp() };
+    const data = { name: (S.profile || {}).name || "", phone: custPhone(), ...extra, updatedAt: serverTimestamp() };
     try {
       await setDoc(doc(db, "users", S.user.uid), data, { merge: true });
       S.profile = { ...(S.profile || {}), ...data };
       toast(msg || "Saved ✓");
       render();
-    } catch (ex) { toast("Save avvaledhu: " + (ex.code || ex.message), "bad"); }
+      return true;
+    } catch (ex) { toast("Save avvaledhu: " + (ex.code || ex.message), "bad"); return false; }
   };
-  const clean = (arr) => arr.map((a) => ({ id: a.id, label: a.label || "Home", area: a.area || "", address: a.address || "", landmark: a.landmark || "", lat: a.lat ?? null, lng: a.lng ?? null }));
+  const digits = (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 10); };
+  $("pf-phone").addEventListener("input", digits);
+  $("pf-alt").addEventListener("input", digits);
 
-  document.getElementById("pf").addEventListener("submit", (e) => {
+  $("pf").addEventListener("submit", (e) => {
     e.preventDefault();
-    const name = document.getElementById("pf-name").value.trim();
-    if (name.length < 2) return toast("Peru type cheyandi", "bad");
-    saveProfile({ name });
+    const err = (m) => { $("pf-err").textContent = m || ""; };
+    err("");
+    const name = $("pf-name").value.trim();
+    const ph = $("pf-phone").value.trim();
+    const alt = $("pf-alt").value.trim();
+    const mail = $("pf-email").value.trim();
+    if (name.length < 2) return err("Peru type cheyandi.");
+    if (!hasPw && !isValidIndianMobile(ph)) return err("Sariaina 10-digit mobile number ivvandi.");
+    if (alt && !isValidIndianMobile(alt)) return err("Alternate phone 10 digits undali.");
+    if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) return err("Email sariga ledhu.");
+    const extra = { name, altPhone: alt ? "+91" + alt : "", email: mail, dob: $("pf-dob").value || "", foodPref: $("pf-food").value };
+    if (!hasPw) extra.phone = "+91" + ph;
+    if (extra.foodPref === "veg") S.vegOnly = true;
+    saveProfile(extra, "Details saved ✓");
   });
-  document.getElementById("pf-addrs").addEventListener("click", (e) => {
+
+  $("pf-addrs").addEventListener("click", (e) => {
     const b = e.target.closest("[data-def],[data-rm]");
     if (!b) return;
     if (b.dataset.def) return saveProfile({ addresses: clean(list), defaultAddr: b.dataset.def }, "Default address marchamu ✓");
@@ -1533,20 +1666,243 @@ function renderProfile(el) {
     const rest = clean(list.filter((a) => a.id !== b.dataset.rm));
     saveProfile({ addresses: rest, defaultAddr: rest[0] ? rest[0].id : "", address: "", landmark: "" }, "Address deleted");
   });
-  document.getElementById("pa-add").addEventListener("click", () => {
+  $("pa-add").addEventListener("click", () => {
     const a = {
       id: "a" + Date.now().toString(36),
-      label: document.getElementById("pa-lbl").value,
-      area: document.getElementById("pa-area").value,
-      address: document.getElementById("pa-addr").value.trim(),
-      landmark: document.getElementById("pa-land").value.trim(),
+      label: $("pa-lbl").value,
+      area: $("pa-area").value,
+      address: $("pa-addr").value.trim(),
+      landmark: $("pa-land").value.trim(),
       lat: null, lng: null
     };
     if (!a.area) return toast("Area select cheyandi", "bad");
     if (a.address.length < 6) return toast("Address poorthiga ivvandi", "bad");
     saveProfile({ addresses: clean([...list, a]).slice(-6), defaultAddr: p.defaultAddr || a.id }, "Address added ✓");
   });
-  document.getElementById("pf-out").addEventListener("click", () => signOut(auth));
+
+  const link = $("pf-link");
+  if (link) link.addEventListener("click", async () => {
+    link.disabled = true;
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      const res = await linkWithPopup(S.user, provider);
+      const ge = (res.user.providerData || []).find((x) => x.providerId === "google.com");
+      await saveProfile({ email: (ge && ge.email) || "", photoURL: (ge && ge.photoURL) || "" }, "Google account link ayyindhi ✓");
+    } catch (ex) {
+      console.error(ex);
+      toast(googleError(ex), "bad");
+      link.disabled = false;
+    }
+  });
+
+  const pwf = $("pw-form");
+  if (pwf) pwf.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = (m) => { $("pw-err").textContent = m || ""; };
+    err("");
+    const old = $("pw-old").value, nw = $("pw-new").value, nw2 = $("pw-new2").value;
+    if (!old) return err("Ippati password type cheyandi.");
+    if (nw.length < 6) return err("Kotha password kanisam 6 characters undali.");
+    if (nw !== nw2) return err("Rendu kotha passwords match avvaledhu.");
+    if (nw === old) return err("Kotha password patha daaniki veru ga undali.");
+    try {
+      await reauthenticateWithCredential(S.user, EmailAuthProvider.credential(S.user.email, old));
+      await updatePassword(S.user, nw);
+      pwf.reset();
+      toast("Password marchamu ✓");
+    } catch (ex) {
+      const c = ex.code || "";
+      err(c === "auth/wrong-password" || c === "auth/invalid-credential" || c === "auth/invalid-login-credentials" ? "Ippati password tappu." : c === "auth/too-many-requests" ? "Chala sarlu try chesaru. Konchem sepu tarvatha try cheyandi." : "Avvaledhu: " + (c || ex.message));
+    }
+  });
+
+  $("pf-out").addEventListener("click", () => signOut(auth));
+
+  $("pf-del").addEventListener("click", async () => {
+    if (!window.confirm("Mee KNGR Foods account, saved addresses, favourites anni delete avuthayi. Idhi malli raadhu. Delete cheyala?")) return;
+    if (window.prompt('Confirm cheyadaniki DELETE ani type cheyandi') !== "DELETE") return toast("Cancel chesamu");
+    try {
+      try { await deleteDoc(doc(db, "users", S.user.uid)); } catch (_) { /* profile ledhu */ }
+      await deleteUser(S.user);
+      clearCart();
+      toast("Account delete ayyindhi. Thank you 🙏");
+      location.hash = "#/";
+    } catch (ex) {
+      console.error(ex);
+      toast(ex.code === "auth/requires-recent-login" ? "Security kosam: Logout chesi malli login ayyi ventane Delete try cheyandi." : "Delete avvaledhu: " + (ex.code || ex.message), "bad");
+    }
+  });
+}
+
+// ---------------------------------------------------------------------
+// FAVOURITES ❤️ (users/{uid}.favRests, favItems)
+// ---------------------------------------------------------------------
+function favList(key) { return Array.isArray((S.profile || {})[key]) ? S.profile[key] : []; }
+function isFav(key, id) { return favList(key).includes(id); }
+function heartHTML(key, id, label) {
+  const on = isFav(key, id);
+  return `<button class="heart ${on ? "on" : ""}" type="button" data-fav="${key}" data-id="${esc(id)}" aria-pressed="${on}" aria-label="${on ? "Remove" : "Add"} ${esc(label)} favourite">${on ? "❤️" : "♡"}</button>`;
+}
+async function toggleFav(key, id) {
+  if (!S.user) { toast("Favourites save cheyadaniki login avvandi"); location.hash = "#/login/" + encodeURIComponent(location.hash.replace(/^#\//, "")); return; }
+  const cur = favList(key);
+  const next = cur.includes(id) ? cur.filter((x) => x !== id) : [id, ...cur].slice(0, 50);
+  S.profile = { ...(S.profile || {}), [key]: next };
+  document.querySelectorAll(`.heart[data-fav="${key}"][data-id="${CSS.escape(id)}"]`).forEach((b) => {
+    const on = next.includes(id);
+    b.classList.toggle("on", on);
+    b.textContent = on ? "❤️" : "♡";
+    b.setAttribute("aria-pressed", on);
+  });
+  toast(next.includes(id) ? "Favourites lo add chesamu ❤️" : "Favourites nunchi teesesamu");
+  try {
+    await setDoc(doc(db, "users", S.user.uid), { [key]: next, phone: custPhone(), updatedAt: serverTimestamp() }, { merge: true });
+  } catch (ex) { toast("Save avvaledhu: " + (ex.code || ex.message), "bad"); }
+  if (route().name === "profile" || route().name === "home") render();
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".heart[data-fav]");
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  toggleFav(b.dataset.fav, b.dataset.id);
+}, true);
+
+// ---------------------------------------------------------------------
+// GOOGLE CUSTOMER — first time mobile number
+// ---------------------------------------------------------------------
+function renderPhoneSetup() {
+  const p = S.profile || {};
+  root.innerHTML = `
+  <main class="login-screen">
+    <form id="ps" class="login-card stack rise" novalidate>
+      <div>${S.user.photoURL ? `<img src="${esc(S.user.photoURL)}" alt="" width="56" height="56" style="border-radius:50%" referrerpolicy="no-referrer">` : ""}</div>
+      <h1 class="h2" style="margin:0">Okka step inka 🙂</h1>
+      <p class="muted" style="margin:0">Delivery partner meeku call cheyadaniki mee mobile number kavali.</p>
+      <label class="label" for="ps-name">Mee peru</label>
+      <input id="ps-name" class="input" maxlength="40" autocomplete="name" value="${esc(p.name || S.user.displayName || "")}">
+      <label class="label" for="ps-ph">Mobile number</label>
+      <div class="phone-row"><span class="phone-cc">+91</span>
+        <input id="ps-ph" class="input" type="tel" inputmode="numeric" maxlength="10" autocomplete="tel-national" placeholder="10-digit number"></div>
+      <button id="ps-go" class="btn btn-primary btn-block" type="submit">Continue</button>
+      <p id="ps-err" class="err" role="alert"></p>
+      <button class="btn btn-ghost btn-sm" type="button" data-logout>Vere account tho login</button>
+    </form>
+  </main>`;
+  const $ = (id) => document.getElementById(id);
+  $("ps-ph").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 10); });
+  $("ps-ph").focus();
+  $("ps").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("ps-name").value.trim();
+    const d = $("ps-ph").value.trim();
+    if (name.length < 2) return ($("ps-err").textContent = "Mee peru type cheyandi.");
+    if (!isValidIndianMobile(d)) return ($("ps-err").textContent = "Sariaina 10-digit mobile number ivvandi (6, 7, 8, 9 tho start).");
+    $("ps-go").disabled = true;
+    const data = { name, phone: "+91" + d, email: S.user.email || "", photoURL: S.user.photoURL || "", provider: "google", updatedAt: serverTimestamp() };
+    if (!S.profile) data.createdAt = serverTimestamp();
+    try {
+      await setDoc(doc(db, "users", S.user.uid), data, { merge: true });
+      S.profile = { ...(S.profile || {}), ...data };
+      toast("Welcome " + name + " 🎉");
+      render();
+    } catch (ex) {
+      console.error(ex);
+      $("ps-err").textContent = "Save avvaledhu: " + (ex.code === "permission-denied" ? "permission ledhu (kotha Firestore rules Publish chesara?)" : ex.code || ex.message);
+      $("ps-go").disabled = false;
+    }
+  });
+}
+
+// ---------------------------------------------------------------------
+// HELP / FAQ + POLICIES (Cashfree approval ki kuda ee pages kavali)
+// ---------------------------------------------------------------------
+function waLink() {
+  const ph = (S.settings.whatsappPhone || S.settings.supportPhone || "").replace(/\D/g, "");
+  if (ph.length < 10) return "";
+  return `https://wa.me/${ph.length === 10 ? "91" + ph : ph}?text=${encodeURIComponent("Hi KNGR Foods, naku help kavali.")}`;
+}
+function renderHelp(el) {
+  const s = S.settings;
+  const slotLine = s.slotsEnabled ? SLOT_KEYS.filter((k) => s.slots[k] && s.slots[k].on).map((k) => `${s.slots[k].label}: orders ${to12h(s.slots[k].orderFrom)}–${to12h(s.slots[k].orderTo)}, delivery ${to12h(s.slots[k].delFrom)}–${to12h(s.slots[k].delTo)}`).join(". ") : "Restaurant open unnappudu order cheyochu.";
+  const pay = s.codEnabled ? "Ippudu cash on delivery (cash / UPI at door) undhi. Online payment twaralo vasthundhi." : "Online payment (UPI / card) maatrame. Order pettetappudu pay cheyali.";
+  const faq = [
+    ["Order ela pettali?", "Home lo restaurant select chesi items ADD cheyandi → Cart → delivery time, address select chesi Place order."],
+    ["Delivery eppudu vasthundhi?", slotLine + " Cart lo mee order ye time ki vasthundho chupistham."],
+    ["Delivery charge entha?", "Mee area dooram batti: " + (S.home.areas || []).slice(0, 4).map((a) => `${a.name} ${Number(a.charge) ? rupees(a.charge) : "Free"}`).join(", ") + "… Cart bill lo clear ga kanipisthundhi."],
+    ["Minimum order entha?", s.minOrder ? `Item total kanisam ${rupees(s.minOrder)} undali.` : "Minimum order ledhu."],
+    ["Payment ela?", pay],
+    ["Order cancel cheyocha?", "Restaurant accept cheyakamundhu Order status page lo Cancel cheyochu. Accept ayyaka food prepare avuthundhi kabatti cancel avvadhu — support ki call cheyandi."],
+    ["Food lo problem / item miss ayithe?", "Delivery ayina 1 ganta lopu WhatsApp lo order number + photo pampandi. Check chesi refund / coupon istham."],
+    ["Coupon ela vaadali?", "Cart lo 'Offers & coupons' lo Apply nokkandi leka code type cheyandi."]
+  ];
+  el.innerHTML = `
+  <header class="c-head"><div class="row" style="gap:10px"><a class="icon-btn" href="#/profile" aria-label="Back">${icon("back")}</a><h1 class="h2" style="margin:0">Help &amp; FAQ</h1></div></header>
+  <div class="c-pad stack">
+    <section class="card stack rise">
+      <h2 class="h3">Maaku contact cheyandi</h2>
+      <div class="help-grid">
+        ${waLink() ? `<a class="btn btn-primary" href="${waLink()}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ""}
+        ${s.supportPhone ? `<a class="btn btn-ghost" href="tel:${esc(s.supportPhone)}">${icon("phone", 16)} ${esc(formatPhone(s.supportPhone))}</a>` : ""}
+      </div>
+      <p class="muted" style="margin:0;font-size:13px">Support time: 10:00 AM – 10:00 PM</p>
+    </section>
+    <section class="stack rise d1" style="gap:8px">
+      ${faq.map(([q, a]) => `<details class="card faq"><summary>${esc(q)}</summary><p class="muted" style="margin:8px 0 0">${esc(a)}</p></details>`).join("")}
+    </section>
+    <div class="policy-links">
+      <a href="#/policy/terms">Terms</a> · <a href="#/policy/privacy">Privacy</a> · <a href="#/policy/refund">Refund &amp; cancellation</a> · <a href="#/policy/delivery">Delivery</a> · <a href="#/policy/contact">Contact us</a>
+    </div>
+  </div>`;
+}
+
+function renderPolicy(el, key) {
+  const s = S.settings;
+  const phone = s.supportPhone ? formatPhone(s.supportPhone) : "—";
+  const mail = s.supportEmail || "kngrfoods@gmail.com";
+  const P = {
+    terms: ["Terms & Conditions", `
+      <p>These terms apply to orders placed on KNGR Foods (kngrfoods.github.io), a local food ordering and delivery service operating in and around Kashinagar, Odisha.</p>
+      <h3>1. The service</h3><p>KNGR Foods lists partner restaurants, takes your order and delivers it to your address. Food is prepared by the restaurant; KNGR Foods handles ordering, delivery and customer support.</p>
+      <h3>2. Account</h3><p>You must give a correct name, mobile number and address. You are responsible for activity on your account. We may suspend accounts used for fake orders or misuse.</p>
+      <h3>3. Orders and prices</h3><p>Prices are set by restaurants and shown in the app. The final amount (items, delivery charge, packing, taxes and discounts) is shown before you place the order. An order is confirmed only after the restaurant accepts it.</p>
+      <h3>4. Delivery</h3><p>We deliver within our service area in the time slot shown at checkout. Times are estimates and may change due to weather, traffic or restaurant delays.</p>
+      <h3>5. Coupons</h3><p>Coupons have conditions (minimum order, expiry, usage limit) and may be changed or withdrawn at any time. Coupons cannot be exchanged for cash.</p>
+      <h3>6. Food quality</h3><p>Restaurants are responsible for food quality, hygiene and ingredients. Please tell us about any problem within 1 hour of delivery.</p>
+      <h3>7. Changes</h3><p>We may update these terms. Continued use of the app means you accept the updated terms.</p>`],
+    privacy: ["Privacy Policy", `
+      <p>KNGR Foods respects your privacy. This policy explains what we collect and why.</p>
+      <h3>What we collect</h3><p>Name, mobile number, email (if you sign in with Google or add it), delivery addresses, optional GPS location for an address, birthday and food preference (if you add them), and your order history.</p>
+      <h3>Why we use it</h3><p>To deliver your orders, contact you about an order, show your order history, give offers, and improve our service.</p>
+      <h3>Who sees it</h3><p>The restaurant sees your order items. Our delivery partner sees your name, phone and address for that order. We do not sell your data to anyone.</p>
+      <h3>Payments</h3><p>Online payments are processed by our payment partner. We do not store your card or UPI details.</p>
+      <h3>Storage</h3><p>Data is stored securely on Google Firebase.</p>
+      <h3>Your choices</h3><p>You can edit your details or delete your account any time from Profile → Delete my account. Order records needed for accounts and law may be kept.</p>`],
+    refund: ["Refund & Cancellation Policy", `
+      <h3>Cancellation by you</h3><p>You can cancel an order from the Order status page until the restaurant accepts it. After acceptance the food is being prepared, so the order cannot be cancelled.</p>
+      <h3>Cancellation by restaurant / KNGR Foods</h3><p>If the restaurant rejects your order or an item is not available, the order is cancelled and any amount you paid online is refunded in full.</p>
+      <h3>Problems with your order</h3><p>If an item is missing, wrong or spoiled, contact us on WhatsApp or phone within 1 hour of delivery with your order number and a photo. After checking we will give a full or partial refund or a coupon.</p>
+      <h3>Refund time</h3><p>Online refunds go back to the original payment method (UPI / card / bank) usually within 5–7 working days, depending on your bank.</p>
+      <h3>Non-refundable</h3><p>Orders cancelled after acceptance, wrong address or phone not answered at delivery, and change of mind after delivery.</p>`],
+    delivery: ["Delivery Policy", `
+      <p>KNGR Foods delivers cooked food from partner restaurants in Kashinagar to nearby areas (up to about 6 km).</p>
+      <h3>Delivery slots</h3><p>Orders are delivered in time slots shown at checkout (for example Lunch and Dinner). The expected delivery time is shown before you order.</p>
+      <h3>Delivery charge</h3><p>Delivery charge depends on your area's distance and is shown in the bill before you pay.</p>
+      <h3>At delivery</h3><p>Please keep your phone reachable. If we cannot reach you or the address is wrong, the order may be marked as undelivered and is not refundable.</p>`],
+    contact: ["Contact Us", `
+      <p><b>KNGR Foods</b><br>${esc(s.businessAddress || "Kashinagar, Odisha, India")}</p>
+      <p>Phone / WhatsApp: ${esc(phone)}<br>Email: ${esc(mail)}</p>
+      <p>Support time: 10:00 AM – 10:00 PM, all days.</p>`]
+  };
+  const pg = P[key] || P.terms;
+  el.innerHTML = `
+  <header class="c-head"><div class="row" style="gap:10px"><a class="icon-btn" href="#/help" aria-label="Back">${icon("back")}</a><h1 class="h2" style="margin:0">${esc(pg[0])}</h1></div></header>
+  <div class="c-pad">
+    <article class="card policy rise">${pg[1]}
+      <p class="muted" style="font-size:12px">Last updated: December 2026 · Questions: ${esc(mail)}</p>
+    </article>
+  </div>`;
 }
 
 // ---------------------------------------------------------------------

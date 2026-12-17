@@ -20,6 +20,9 @@ export const DEFAULT_SETTINGS = {
   advanceOrders: true,    // tomorrow / mundhuga order
   slots: DEFAULT_SLOTS,
   supportPhone: "",
+  whatsappPhone: "",
+  supportEmail: "kngrfoods@gmail.com",
+  businessAddress: "Kashinagar, Odisha, India",
   closedMessage: "Ippudu orders teesukovatledhu. Konchem sepu tarvatha try cheyandi."
 };
 
@@ -91,6 +94,13 @@ export async function renderSettings(view) {
       <label class="label" for="s-phone">Customer support phone</label>
       <div class="phone-row"><span class="phone-cc">+91</span>
         <input id="s-phone" class="input" type="tel" inputmode="numeric" maxlength="10" value="${esc((s.supportPhone || "").replace(/^\+91/, ""))}" placeholder="10-digit number"></div>
+      <label class="label" for="s-wa">WhatsApp number (khaali = paina number)</label>
+      <div class="phone-row"><span class="phone-cc">+91</span>
+        <input id="s-wa" class="input" type="tel" inputmode="numeric" maxlength="10" value="${esc((s.whatsappPhone || "").replace(/^\+91/, ""))}" placeholder="10-digit number"></div>
+      <label class="label" for="s-mail">Support email</label>
+      <input id="s-mail" class="input" type="email" maxlength="60" value="${esc(s.supportEmail || "")}">
+      <label class="label" for="s-addr">Business address (Contact Us page lo, PIN code tho)</label>
+      <input id="s-addr" class="input" maxlength="140" value="${esc(s.businessAddress || "")}">
     </div>
 
     <div class="card stack">
@@ -107,6 +117,7 @@ export async function renderSettings(view) {
   const $ = (id) => document.getElementById(id);
   const n = (id) => Math.round(Number($(id).value || 0));
   $("s-phone").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 10); });
+  $("s-wa").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 10); });
   $("s-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = (m) => { $("s-err").textContent = m || ""; };
@@ -141,11 +152,15 @@ export async function renderSettings(view) {
       slotsEnabled: $("s-slots").checked,
       advanceOrders: $("s-adv").checked,
       slots,
-      supportPhone: phone ? "+91" + phone : ""
+      supportPhone: phone ? "+91" + phone : "",
+      whatsappPhone: $("s-wa").value.trim() ? "+91" + $("s-wa").value.trim() : "",
+      supportEmail: $("s-mail").value.trim(),
+      businessAddress: $("s-addr").value.trim() || DEFAULT_SETTINGS.businessAddress
     };
     if (data.deliveryCharge < 0 || data.deliveryCharge > 200) return err("Delivery charge ₹0–₹200 madhya undali.");
     if (data.taxPercent < 0 || data.taxPercent > 28) return err("Tax 0–28% madhya undali.");
     if (phone && !isValidIndianMobile(phone)) return err("Support phone 10 digits undali.");
+    if ($("s-wa").value.trim() && !isValidIndianMobile($("s-wa").value.trim())) return err("WhatsApp number 10 digits undali.");
     const btn = $("s-save");
     btn.disabled = true;
     try {

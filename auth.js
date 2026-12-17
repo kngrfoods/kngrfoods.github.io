@@ -27,7 +27,7 @@ export function phoneOf(user) {
 // ---------- Role ----------
 // Google login: owner (firebase.js OWNERS) leka "staff/{gmail}" document lo role
 // Password login (mobile): customer
-const isGoogleUser = (user) => !!user && (user.providerData || []).some((p) => p.providerId === "google.com");
+export const isGoogleUser = (user) => !!user && (user.providerData || []).some((p) => p.providerId === "google.com");
 
 export async function getRole(user) {
   if (isGoogleUser(user) && user.email) {
@@ -156,12 +156,28 @@ export function renderLogin(root, opts = {}) {
   });
 }
 
-// ----- Customer: Login / Register (password) -----
+export const GOOGLE_SVG = `<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3 0 5.8 1.1 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3 0 5.8 1.1 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
+
+// Google popup errors → simple message
+export function googleError(ex) {
+  const c = ex.code || "";
+  return c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request" ? "Google window close chesaru. Malli try cheyandi."
+    : c === "auth/popup-blocked" ? "Browser popup block chesindhi. Popups allow chesi malli try cheyandi (Chrome lo open cheyandi)."
+    : c === "auth/operation-not-allowed" ? "Firebase lo Google sign-in enable avvaledhu."
+    : c === "auth/unauthorized-domain" ? "Ee website Firebase Authorized domains lo ledhu."
+    : c === "auth/credential-already-in-use" || c === "auth/email-already-in-use" ? "Ee Gmail tho already vere KNGR account undhi. Logout chesi 'Continue with Google' tho aa account lo login avvandi."
+    : c === "auth/provider-already-linked" ? "Ee account ki Google already link ayyindhi."
+    : friendlyError(ex);
+}
+
+// ----- Customer: Login / Register (password + Google) -----
 function renderCustomer(root, opts) {
   const box = root.querySelector("#lg-cust");
   box.innerHTML = `
     <h1 class="h2">${esc(opts.title || "Welcome to KNGR Foods")}</h1>
     <p class="muted">${esc(opts.subtitle || "Kashinagar lo mee favourite food, mee intiki.")}</p>
+    <button id="cg-go" class="btn btn-google btn-block" type="button">${GOOGLE_SVG} Continue with Google</button>
+    <div class="divider"><span>leka mobile number tho</span></div>
     <div class="seg2" role="tablist" aria-label="Login or register">
       <button type="button" role="tab" data-m="login" aria-selected="true">Login</button>
       <button type="button" role="tab" data-m="register" aria-selected="false">New account</button>
@@ -175,7 +191,9 @@ function renderCustomer(root, opts) {
       <div class="pw-row"><input id="l-pw" class="input" type="password" autocomplete="current-password" placeholder="Password" required>
         <button class="pw-eye" type="button" data-eye="l-pw" aria-label="Show password">Show</button></div>
       <button id="l-go" class="btn btn-primary btn-block" type="submit">Login</button>
-      <p class="muted" style="margin:0;font-size:13px">Password marchipoyara? KNGR Foods support ki call cheyandi.</p>
+      <details class="more forgot"><summary>Password marchipoyara?</summary>
+        <p class="muted" style="margin:6px 0 0;font-size:13px">Mee account ki Profile lo Google link chesi unte, paina <b>Continue with Google</b> tho login avvandi. Lekapothe KNGR Foods support ki call / WhatsApp cheyandi — mee account check chesi help chestharu.</p>
+      </details>
     </form>
 
     <form id="f-reg" class="stack" hidden novalidate>
@@ -221,6 +239,22 @@ function renderCustomer(root, opts) {
     btn.disabled = on;
     btn.innerHTML = on ? '<span class="spinner spinner-sm" aria-hidden="true"></span> Please wait…' : label;
   };
+
+  $("cg-go").addEventListener("click", async () => {
+    err("");
+    const btn = $("cg-go");
+    btn.disabled = true;
+    try {
+      try { sessionStorage.removeItem("kngr_go"); } catch (_) { /* ignore */ }
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      await signInWithPopup(auth, provider);
+    } catch (ex) {
+      console.error(ex);
+      err(googleError(ex));
+      btn.disabled = false;
+    }
+  });
 
   $("f-login").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -308,12 +342,7 @@ function renderStaff(root, key, opts, fromMain) {
     } catch (ex) {
       console.error(ex);
       try { sessionStorage.removeItem("kngr_go"); } catch (_) { /* ignore */ }
-      const c = ex.code || "";
-      $("s-err").textContent = c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request" ? "Google window close chesaru. Malli try cheyandi."
-        : c === "auth/popup-blocked" ? "Browser popup block chesindhi. Popups allow chesi malli try cheyandi (Chrome lo open cheyandi)."
-        : c === "auth/operation-not-allowed" ? "Firebase lo Google sign-in enable avvaledhu."
-        : c === "auth/unauthorized-domain" ? "Ee website Firebase Authorized domains lo ledhu."
-        : friendlyError(ex);
+      $("s-err").textContent = googleError(ex);
       btn.disabled = false;
     }
   });

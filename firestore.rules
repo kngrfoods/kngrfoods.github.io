@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// KNGR Foods — Firestore security rules (R3: + coupons, time slots, bill checks)
+// KNGR Foods — Firestore security rules (R3.5: + Google customers, favourites, delete account)
 // Ee text motham Firebase console → Firestore Database → Rules tab lo paste chesi "Publish" cheyandi.
 // Owner Gmail marchali ante kinda isOwner() lo + firebase.js lo OWNERS rendu chotla marchali.
 
@@ -20,6 +20,14 @@ service cloud.firestore {
     }
 
     // ----- Staff: Google (Gmail) login maatrame, email verify ayi undali -----
+    // Customer mobile: password account → login number; Google account → profile lo ichina number
+    function custPhone() {
+      return myPhone() != 'none' ? myPhone()
+        : (signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('phone', 'none')
+            : 'none');
+    }
+
     function isGoogle() {
       return signedIn()
         && request.auth.token.firebase.sign_in_provider == 'google.com'
@@ -93,10 +101,18 @@ service cloud.firestore {
     // ---------- Customers ----------
     match /users/{uid} {
       allow read: if (signedIn() && request.auth.uid == uid) || isTeam();
+      // Password account: phone = login number. Google account: sariaina +91 number undali.
       allow create, update: if signedIn()
         && request.auth.uid == uid
-        && request.resource.data.phone == myPhone();
-      allow delete: if isAdmin();
+        && (myPhone() != 'none'
+            ? request.resource.data.phone == myPhone()
+            : (request.resource.data.phone is string
+               && request.resource.data.phone.matches('^[+]91[6-9][0-9]{9}$')))
+        && request.resource.data.get('favRests', []).size() <= 50
+        && request.resource.data.get('favItems', []).size() <= 50
+        && request.resource.data.get('addresses', []).size() <= 6;
+      // Customer thana account delete cheyochu; Admin kuda
+      allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
     }
 
     // ---------- App settings (delivery charge, timings...) ----------
@@ -168,7 +184,8 @@ service cloud.firestore {
       // Customer kotha order (COD maatrame — online payment R8 lo)
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.phone == myPhone()
+        && request.resource.data.phone == custPhone()
+        && request.resource.data.phone != 'none'
         && request.resource.data.status == 'placed'
         && request.resource.data.paymentMethod == 'cod'
         && request.resource.data.items is list
