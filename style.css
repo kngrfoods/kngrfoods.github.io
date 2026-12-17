@@ -557,3 +557,7 @@ details.forgot summary { font-size: 13px; color: var(--brand); cursor: pointer; 
 .tbl tfoot td { font-weight: 800; border-bottom: 0; }
 .tbl .input-sm { width: auto !important; max-width: 90px; }
 .vb { max-width: 56px; }
+.role-sel { width: auto !important; max-width: 170px; }
+.loc-ask { background: rgba(0, 0, 0, .45); z-index: 2000; }
+.loc-ask .sheet { transform: none; text-align: center; padding: 20px 18px 24px; animation: rise .3s cubic-bezier(.2, .8, .2, 1) both; }
+.la-pin { font-size: 40px; line-height: 1; margin-bottom: 6px; }

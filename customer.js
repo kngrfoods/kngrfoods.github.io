@@ -1218,6 +1218,12 @@ function bindCheckout() {
       return;
     }
 
+    // Address ki GPS lekapothe: order pettetappude location adugu (okkasari, save avuthundhi)
+    if (addr.lat == null && navigator.geolocation) {
+      const loc = await askHomeLocation(addr);
+      if (loc) { addr.lat = loc.lat; addr.lng = loc.lng; }
+    }
+
     const btn = $("co-place");
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner spinner-sm" aria-hidden="true"></span> Placing order…';
@@ -1303,6 +1309,41 @@ function bindCheckout() {
       err("Order save avvaledhu: " + (ex.code === "permission-denied" ? "permission ledhu (kotha Firestore rules Publish chesara?)" : ex.code || ex.message));
       done();
     }
+  });
+}
+
+// "Meeru ippudu intlo unnara?" → avunu ayithe phone GPS teesukuntham
+function askHomeLocation(addr) {
+  return new Promise((resolve) => {
+    const wrap = document.createElement("div");
+    wrap.className = "sheet-wrap loc-ask";
+    wrap.innerHTML = `
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="la-h">
+        <div class="la-pin" aria-hidden="true">📍</div>
+        <h2 id="la-h" class="h3" style="margin:0">Meeru ippudu ikkade unnara?</h2>
+        <p class="muted" style="margin:6px 0 0"><b>${esc(addr.label || "Home")}${addr.area ? " · " + esc(addr.area) : ""}</b><br>${esc(addr.address || "")}</p>
+        <p style="margin:8px 0 0;font-size:14px">Intlo unte mee exact location teesukuntham — delivery partner direct ga mee intiki vastharu, call avasaram undadhu.</p>
+        <button id="la-yes" class="btn btn-primary btn-block btn-lg" type="button" style="margin-top:12px">📍 Avunu, ikkade unna — location ivvu</button>
+        <button id="la-no" class="btn btn-ghost btn-block" type="button" style="margin-top:8px">Kaadu, vere chota unna</button>
+        <p id="la-msg" class="muted" style="margin:8px 0 0;font-size:13px" aria-live="polite"></p>
+      </div>`;
+    document.body.appendChild(wrap);
+    const close = (v) => { wrap.remove(); resolve(v); };
+    wrap.querySelector("#la-no").addEventListener("click", () => close(null));
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(null); });
+    wrap.querySelector("#la-yes").addEventListener("click", (e) => {
+      e.target.disabled = true;
+      wrap.querySelector("#la-msg").textContent = "Location teesukuntunnam… phone lo \"Allow\" nokkandi";
+      navigator.geolocation.getCurrentPosition((pos) => {
+        const acc = Math.round(pos.coords.accuracy || 0);
+        toast(`📍 Location added${acc ? ` (~${acc} m)` : ""} ✓`);
+        close({ lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)) });
+      }, () => {
+        toast("Location dorakaledhu — address tho order pedtham", "bad");
+        close(null);
+      }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+    });
+    wrap.querySelector("#la-yes").focus();
   });
 }
 

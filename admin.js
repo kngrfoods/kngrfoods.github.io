@@ -226,6 +226,14 @@ function memberRow(s, isOwnerRow) {
     <div class="actions" style="flex-wrap:wrap">
       ${s.pinHash ? `<button class="btn btn-ghost btn-sm" type="button" data-pinreset="${esc(s.id)}">Reset PIN</button>` : ""}
       ${isOwnerRow ? "" : `
+      <label class="sr-only" for="rl-${esc(s.id)}">Role marchu</label>
+      <select id="rl-${esc(s.id)}" class="input input-sm role-sel" data-role-of="${esc(s.id)}">
+        ${["team", "delivery", "restaurant", ...(me.role === "owner" ? ["admin"] : [])].map((r) => `<option value="${r}" ${s.role === r ? "selected" : ""}>${ROLE_LABEL[r]}</option>`).join("")}
+      </select>
+      ${s.role === "restaurant" ? `<select class="input input-sm role-sel" data-rest-of="${esc(s.id)}" aria-label="Restaurant">
+        <option value="">— Restaurant —</option>
+        ${getRestaurants().map((r) => `<option value="${esc(r.id)}" ${s.restaurantId === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}
+      </select>` : ""}
       <button class="btn btn-ghost btn-sm" type="button" data-toggle="${esc(s.id)}">${off ? "Activate" : "Pause"}</button>
       <button class="btn btn-danger btn-sm" type="button" data-remove="${esc(s.id)}">Remove</button>`}
     </div>` : ""}
@@ -296,6 +304,30 @@ function bindTeam() {
       err("Save avvaledhu: " + (ex.code === "permission-denied" ? "permission ledhu (rules Publish chesara?)" : ex.code || ex.message));
     } finally {
       btn.disabled = false;
+    }
+  });
+
+  // Role marchu (e.g. Team → Delivery) — PIN, device approval alage untayi
+  $("m-list").addEventListener("change", async (e) => {
+    const rs = e.target.closest("[data-role-of]");
+    const rr = e.target.closest("[data-rest-of]");
+    if (!rs && !rr) return;
+    const id = (rs || rr).dataset.roleOf || (rs || rr).dataset.restOf;
+    const s = staff.find((x) => x.id === id);
+    if (!s) return;
+    try {
+      if (rs) {
+        const role = rs.value;
+        if (role === s.role) return;
+        if (!window.confirm(`${s.name} role: ${ROLE_LABEL[s.role]} → ${ROLE_LABEL[role]} marchala?`)) { rs.value = s.role; return; }
+        await updateDoc(doc(db, "staff", id), { role, updatedAt: serverTimestamp() });
+        toast(`${s.name} ippudu ${ROLE_LABEL[role]}.${role === "restaurant" ? " Restaurant kuda select cheyandi." : " Vaallu page refresh cheyali."}`);
+      } else {
+        await updateDoc(doc(db, "staff", id), { restaurantId: rr.value, updatedAt: serverTimestamp() });
+        toast(`${s.name} → ${rr.options[rr.selectedIndex].text}`);
+      }
+    } catch (ex) {
+      toast("Marchaledhu: " + (ex.code === "permission-denied" ? "permission ledhu (Admin → Admin role owner maatrame marchagalaru)" : ex.code || ex.message), "bad");
     }
   });
 
