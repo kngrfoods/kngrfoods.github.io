@@ -19,7 +19,8 @@ const TABS = [
   ["pickups", "🛵 Pickups", ["placed", "accepted", "cooking", "ready"]],
   ["done", "Ivvala done", ["delivered", "rejected", "cancelled"]],
   ["menu", "Menu stock", []],
-  ["reviews", "⭐ Reviews", []]
+  ["reviews", "⭐ Reviews", []],
+  ["payouts", "💰 Payouts", []]
 ];
 
 let me = null;
@@ -245,6 +246,7 @@ function paintBoard() {
 
   if (tab === "menu") return paintMenu(board);
   if (tab === "reviews") return paintReviews(board);
+  if (tab === "payouts") return paintPayouts(board);
   if (tab === "pickups") return paintPickups(board, inTab("pickups"));
   const shown = inTab(tab);
   if (tab === "done") shown.reverse();
@@ -339,6 +341,31 @@ function paintMenu(board) {
         <button class="btn ${m.available === false ? "btn-danger" : "btn-ok"} btn-sm" type="button" data-stock="${esc(m.id)}" aria-pressed="${m.available !== false}">${m.available === false ? "✕ Sold out" : "✓ Available"}</button>
       </div>`).join("")}
     </div>
+  </div>`;
+}
+
+// R6: KNGR nunchi vachina payments (settlements)
+let payouts = null;
+async function paintPayouts(board) {
+  if (!payouts) {
+    board.innerHTML = `<div class="skeleton" style="height:80px;grid-column:1/-1"></div>`;
+    try {
+      const snap = await getDocs(query(collection(db, "settlements"), where("rid", "==", rid)));
+      payouts = snap.docs.map((d) => d.data()).sort((a, b) => String(b.to).localeCompare(String(a.to)));
+    } catch (_) { payouts = []; }
+    if (tab !== "payouts") return;
+  }
+  const com = Number((rest && rest.commission) ?? 10);
+  const total = payouts.reduce((a, p) => a + Number(p.amount || 0), 0);
+  board.innerHTML = `
+  <div class="card" style="grid-column:1/-1">
+    <h2 class="h3">💰 KNGR Foods payments</h2>
+    <p class="muted" style="margin:0 0 8px">Commission ${com}%. Prathi vaaram delivered orders food value − commission meeku istharu.</p>
+    <div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th>Period</th><th class="r">Orders</th><th class="r">Food value</th><th class="r">Commission</th><th class="r">Meeku ichindhi</th><th>Mode</th></tr></thead>
+      <tbody>${payouts.length ? payouts.map((p) => `<tr><td>${esc(p.from)} → ${esc(p.to)}</td><td class="r">${Number(p.orders || 0)}</td><td class="r">${rupees(p.items)}</td><td class="r">${rupees(p.commission)}</td><td class="r"><b>${rupees(p.amount)}</b></td><td>${esc(p.mode || "")}</td></tr>`).join("") : `<tr><td colspan="6" class="muted">Inka settlements levu.</td></tr>`}</tbody>
+      ${payouts.length ? `<tfoot><tr><td>Total</td><td></td><td></td><td></td><td class="r"><b>${rupees(total)}</b></td><td></td></tr></tfoot>` : ""}
+    </table></div>
   </div>`;
 }
 

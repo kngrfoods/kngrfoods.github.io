@@ -154,3 +154,10 @@ Kashinagar local restaurants nunchi food delivery app.
 2. **firestore.rules** Firebase lo paste → **Publish**.
 3. Admin → **Customer care** tab: complaints, referral rewards, birthdays, customer block, reviews.
 4. Admin → Settings: "Refer & earn reward" amount set chesi Save.
+
+## R6 — Money & Reports (Dec 2026)
+1. Zip files GitHub lo upload (kotha file: **admin-reports.js**). R5 zip mundu upload chesi unte ee zip lo anni files undhi, direct ga ee zip upload cheyochu.
+2. **firestore.rules** Firebase lo paste → **Publish**.
+3. Admin → **💰 Reports**: Ivvala / Ee vaaram / Ee nela leka dates select → sales, KNGR earnings, charts, restaurant settlement (Paid mark), riders COD cash (Cash received), Excel download.
+4. Restaurant panel lo **💰 Payouts** tab: KNGR ichina payments chudochu.
+5. Restaurant commission % Admin → Restaurants → Edit lo marchochu.

@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// KNGR Foods — Firestore security rules (R5: + ratings, complaints, refer & earn, birthday, block)
+// KNGR Foods — Firestore security rules (R6: + settlements, COD handover)
 // Ee text motham Firebase console → Firestore Database → Rules tab lo paste chesi "Publish" cheyandi.
 // Owner Gmail marchali ante kinda isOwner() lo + firebase.js lo OWNERS rendu chotla marchali.
 
@@ -283,6 +283,18 @@ service cloud.firestore {
       allow write: if isAdmin()
         || (isGoogle() && myEmail() == email && (isStaff('delivery') || isTeam())
             && request.resource.data.keys().hasOnly(['lat', 'lng', 'acc', 'online', 'name', 'at']));
+    }
+
+    // ---------- R6: Restaurant settlements (Admin maatrame rasthadu; restaurant thanavi chudochu) ----------
+    match /settlements/{id} {
+      allow read: if isAdmin() || (isGoogle() && resource.data.rid == myRestId());
+      allow write: if isAdmin();
+    }
+
+    // ---------- R6: Rider COD cash handover ----------
+    match /codHandover/{id} {
+      allow read: if isTeam();
+      allow write: if isAdmin();
     }
 
     // ---------- R5: Reviews (prathi delivered order ki okkate) ----------
