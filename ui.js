@@ -136,3 +136,42 @@ export function slotText(sl) {
   if (!sl) return "ASAP";
   return `${sl.label} · ${dayLabel(sl.date)} · ${to12h(sl.delFrom)} – ${to12h(sl.delTo)}`;
 }
+
+// ---------- R4: Trips (prathi slot lo fixed rider trips) ----------
+// cut = ee time varaku vachina orders ee trip lo; dep = rider bayaluderu time
+export const DEFAULT_TRIPS = {
+  lunch:  [{ cut: "12:10", dep: "12:30" }, { cut: "13:00", dep: "13:20" }],
+  dinner: [{ cut: "19:10", dep: "19:30" }, { cut: "20:00", dep: "20:20" }]
+};
+export function hhmm(mins) {
+  mins = ((Math.round(mins) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
+}
+// Area dooram nunchi travel minutes (approx): km × 3 + 5
+export const travelMins = (km) => Math.round(Number(km || 0) * 3 + 5);
+
+// Order ye trip lo padutundhi (slot = {key, date}, trips = settings.trips)
+export function tripFor(slot, trips, now = new Date()) {
+  const list = (trips && trips[slot.key] && trips[slot.key].length ? trips[slot.key] : DEFAULT_TRIPS[slot.key]) || [];
+  if (!list.length) return null;
+  const pick = (i) => ({ no: i + 1, dep: list[i].dep, cut: list[i].cut });
+  if (slot.date !== dateKey(now)) return pick(0);          // tomorrow pre-order → Trip 1
+  const cur = now.getHours() * 60 + now.getMinutes();
+  const i = list.findIndex((t) => cur < minutesOf(t.cut));
+  return pick(i < 0 ? list.length - 1 : i);
+}
+// Customer ki chupinche delivery window
+export function etaFor(trip, km) {
+  if (!trip) return null;
+  const from = minutesOf(trip.dep) + travelMins(km);
+  return { from: hhmm(from), to: hhmm(from + 15) };
+}
+export const etaText = (eta) => (eta ? `${to12h(eta.from)} – ${to12h(eta.to)}` : "");
+
+// Rendu GPS points madhya dooram (km)
+export function distKm(a, b) {
+  const R = 6371, rad = (x) => (x * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}

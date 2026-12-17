@@ -8,10 +8,10 @@ import {
   reauthenticateWithCredential, updatePassword, deleteUser
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  collection, collectionGroup, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, increment
+  collection, collectionGroup, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, query, where, serverTimestamp, increment
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { renderLogin, phoneOf, isGoogleUser, GOOGLE_SVG, googleError } from "./auth.js";
-import { esc, toast, to12h, isOpenNow, rupees, formatPhone, loadingHTML, isValidIndianMobile, DEFAULT_AREAS, SLOT_KEYS, minutesOf, dateKey, dayLabel, slotText } from "./ui.js";
+import { esc, toast, to12h, isOpenNow, rupees, formatPhone, loadingHTML, isValidIndianMobile, DEFAULT_AREAS, SLOT_KEYS, minutesOf, dateKey, dayLabel, slotText, tripFor, etaFor, etaText as etaWin, distKm } from "./ui.js";
 import { mergeSettings } from "./admin-settings.js";
 
 const root = document.getElementById("app");
@@ -162,6 +162,7 @@ function guestOK() { try { return sessionStorage.getItem("kngr_guest") === "1"; 
 function render() {
   const r = route();
   if (unsubTrack && r.name !== "order") { unsubTrack(); unsubTrack = null; }
+  if (r.name !== "order") stopLive();
   lastRoute = r.name + "/" + r.arg;
   if (!authReady) { root.innerHTML = loadingHTML(); return; }
   if (r.name === "login") return renderLoginRoute(r.arg);
@@ -838,6 +839,7 @@ function renderCart(el) {
       <section id="co-slot" class="card stack rise d1" aria-labelledby="slot-h">
         <h2 id="slot-h" class="h3">🕒 Delivery time</h2>
         <div id="slot-list" class="slot-grid"></div>
+        <p id="slot-plan" class="slot-plan" aria-live="polite"></p>
       </section>
 
       <section class="card stack rise d1" aria-labelledby="addr-h">
@@ -964,6 +966,8 @@ function paintSlots() {
     </button>`;
   }).join("");
   loadSlotCounts(list, false);
+  const pl = document.getElementById("slot-plan");
+  if (pl) pl.innerHTML = planText();
 }
 
 function slotHint() {
@@ -1030,6 +1034,8 @@ function paintCoupons() {
 function paintBill() {
   const el = document.getElementById("cart-bill");
   if (!el) return;
+  const pl = document.getElementById("slot-plan");
+  if (pl) pl.innerHTML = planText();
   const b = bill();
   if (!b.lines.length) { el.hidden = true; return; }
   el.hidden = false;
@@ -1214,8 +1220,20 @@ function bindCheckout() {
       await setDoc(doc(db, "users", S.user.uid), prof, { merge: true });
       S.profile = { ...(S.profile || {}), ...prof };
 
-      const ref = await addDoc(collection(db, "orders"), {
+      // R4: trip, delivery time, rider auto-assign, delivery OTP
+      const trip = sl ? tripFor(sl, S.settings.trips) : null;
+      const eta = trip ? etaFor(trip, b.area ? b.area.km : 0) : null;
+      const rider = await pickRider(b.area ? b.area.name : addr.area);
+      const ref = doc(collection(db, "orders"));
+      const batch = writeBatch(db);
+      batch.set(ref, {
         orderNo: orderNo(),
+        day: sl ? sl.date : dateKey(),
+        trip: trip ? { no: trip.no, dep: trip.dep } : null,
+        eta,
+        assignedTo: rider ? rider.email : null,
+        assignedName: rider ? rider.name || "" : null,
+        assignedPhone: rider ? rider.phone || "" : null,
         uid: S.user.uid,
         phone,
         customerName: name,
@@ -1243,6 +1261,8 @@ function bindCheckout() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
+      batch.set(doc(db, "orders", ref.id, "private", "otp"), { code: makeOtp(), uid: S.user.uid });
+      await batch.commit();
       if (sl && sl.max > 0) {
         try { await setDoc(doc(db, "slotCounts", sl.id), { count: increment(1), updatedAt: serverTimestamp() }, { merge: true }); } catch (_) { /* count matrame, order ki problem ledhu */ }
         S.slotCounts[sl.id] = (S.slotCounts[sl.id] || 0) + 1;
@@ -1266,6 +1286,41 @@ function orderNo() {
   // e.g. 1215-4821 (month-day + random)
   const d = new Date();
   return `${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${Math.floor(1000 + Math.random() * 9000)}`;
+}
+
+// 4-digit delivery OTP (customer delivery partner ki chepthadu)
+function makeOtp() {
+  try { const a = new Uint32Array(1); crypto.getRandomValues(a); return String(1000 + (a[0] % 9000)); }
+  catch (_) { return String(1000 + Math.floor(Math.random() * 9000)); }
+}
+
+// Area → rider (Admin Settings lo set chesindhi). Rider offline unte vere online rider.
+async function pickRider(areaName) {
+  try {
+    if (!S.riders) { const d = await getDoc(doc(db, "config", "riders")); S.riders = d.exists() ? d.data() : {}; }
+    const rc = S.riders;
+    const areas = rc.areas || {};
+    const ppl = rc.people || {};
+    const info = (email) => ({ email, ...(ppl[email.replace(/\./g, ",")] || {}) });
+    const want = areas[areaName];
+    const cands = [...new Set([want, ...Object.values(areas)].filter(Boolean))];
+    for (const email of cands) {
+      let online = true;
+      try { const l = await getDoc(doc(db, "riderLoc", email)); if (l.exists() && l.data().online === false) online = false; } catch (_) { /* ignore */ }
+      if (online) return info(email);
+    }
+    return want ? info(want) : null;
+  } catch (_) { return null; }
+}
+
+// Cart lo chupinche "mee order eppudu vasthundhi"
+function planText() {
+  const sl = S.settings.slotsEnabled ? curSlot() : null;
+  if (!sl) return "";
+  const trip = tripFor(sl, S.settings.trips);
+  const a = checkoutArea() || areaInfo();
+  const eta = etaFor(trip, a ? a.km : 0);
+  return trip ? `🛵 Trip ${trip.no} · Mee order <b>${esc(dayLabel(sl.date))} ${esc(etaWin(eta))}</b> madhya vasthundhi` : "";
 }
 
 // Reorder: patha order items malli cart lo
@@ -1327,11 +1382,15 @@ function renderTrack(el, id) {
     return;
   }
   if (unsubTrack) unsubTrack();
+  if (!LIVE.otp[id]) getDoc(doc(db, "orders", id, "private", "otp")).then((d) => {
+    if (d.exists() && d.data().code) { LIVE.otp[id] = String(d.data().code); if (LIVE.o && LIVE.o.id === id) { const box = document.getElementById("track"); if (box) paintTrack(box, LIVE.o); } }
+  }).catch(() => {});
   unsubTrack = onSnapshot(doc(db, "orders", id), (d) => {
     const box = document.getElementById("track");
     if (!box) return;
     if (!d.exists()) { box.innerHTML = `<div class="soon">Order dorakaledhu.</div>`; return; }
-    paintTrack(box, { id: d.id, ...d.data() });
+    LIVE.o = { id: d.id, ...d.data() };
+    paintTrack(box, LIVE.o);
   }, (ex) => {
     const box = document.getElementById("track");
     if (box) box.innerHTML = `<div class="soon">Order load avvaledhu (${esc(ex.code || ex.message)}).</div>`;
@@ -1361,11 +1420,17 @@ function paintTrack(box, o) {
       <p class="muted" style="margin:0">${live ? '<span class="live-dot"></span>&nbsp; Live · ' : ""}#${esc(o.orderNo || "")}</p>
       <h2 class="h1" style="margin:6px 0 2px">${esc(st.title)}</h2>
       <p class="muted" style="margin:0">${esc(st.sub)}</p>
-      ${o.slot && live ? `<p class="slot-line">🕒 Delivery: ${esc(slotText(o.slot))}</p>` : ""}
+      ${o.slot && live ? `<p class="slot-line">🕒 Delivery: ${o.eta ? `${esc(dayLabel(o.slot.date))} · ${esc(etaWin(o.eta))}${o.trip ? ` · Trip ${Number(o.trip.no)}` : ""}` : esc(slotText(o.slot))}</p>` : ""}
       ${o.prepMins && ["accepted", "cooking"].includes(o.status) ? `<p class="muted" style="margin:6px 0 0">⏱ Approx ${Number(o.prepMins)} min lo food ready</p>` : ""}
       ${o.rejectReason || o.cancelReason ? `<p class="muted" style="margin:6px 0 0">Reason: ${esc(o.rejectReason || o.cancelReason)}</p>` : ""}
       ${bad ? "" : progressHTML(o.status, true)}
     </section>
+    ${o.status === "picked_up" && o.assignedTo ? `<div id="map-slot"></div>` : ""}
+    ${live && LIVE.otp[o.id] ? `
+    <section class="card otp-card rise d1">
+      <div class="muted" style="margin:0;font-size:13px">Delivery OTP — food teesukunnappudu delivery partner ki cheppandi</div>
+      <div class="otp-num" aria-label="OTP ${esc(LIVE.otp[o.id].split("").join(" "))}">${esc(LIVE.otp[o.id])}</div>
+    </section>` : ""}
 
     <section class="card rise d1">
       <div class="h3">${esc(o.restaurantName)}</div>
@@ -1394,6 +1459,7 @@ function paintTrack(box, o) {
       <a class="btn btn-ghost" href="#/">Home</a>
     </div>
   </div>`;
+  mountLive(o);
   const c = document.getElementById("cancel-order");
   if (c) c.addEventListener("click", async () => {
     if (!window.confirm("Ee order cancel cheyala?")) return;
@@ -1404,6 +1470,101 @@ function paintTrack(box, o) {
       toast("Cancel avvaledhu: " + (ex.code === "permission-denied" ? "restaurant already accept chesindhi, help ki call cheyandi" : ex.code || ex.message), "bad");
     }
   });
+}
+
+// ---------------------------------------------------------------------
+// LIVE TRACKING MAP (OpenStreetMap + Leaflet, free)
+// ---------------------------------------------------------------------
+const LIVE = { map: null, el: null, rider: null, home: null, unsub: null, email: "", last: null, o: null, otp: {}, tick: null, p: null, fitted: false };
+const KNGR_CENTER = [18.87, 84.02]; // Kashinagar daggara (approx) — rider/customer location vasthe akkadiki
+
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (LIVE.p) return LIVE.p;
+  LIVE.p = new Promise((res, rej) => {
+    const css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css";
+    document.head.appendChild(css);
+    const sc = document.createElement("script");
+    sc.src = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js";
+    sc.onload = res;
+    sc.onerror = () => { LIVE.p = null; rej(new Error("map load")); };
+    document.head.appendChild(sc);
+  });
+  return LIVE.p;
+}
+
+function stopLive() {
+  if (LIVE.unsub) LIVE.unsub();
+  if (LIVE.map) { try { LIVE.map.remove(); } catch (_) { /* ignore */ } }
+  clearInterval(LIVE.tick);
+  Object.assign(LIVE, { map: null, el: null, rider: null, home: null, unsub: null, email: "", last: null, tick: null, fitted: false });
+}
+
+function mountLive(o) {
+  const slot = document.getElementById("map-slot");
+  if (!slot) { if (LIVE.el) stopLive(); return; }
+  if (!LIVE.el) {
+    LIVE.el = document.createElement("section");
+    LIVE.el.className = "live-map rise";
+    LIVE.el.innerHTML = `
+      <div id="lm-map" class="lm-map" role="img" aria-label="Delivery partner live location map"></div>
+      <span class="lm-live"><span class="lm-dot"></span>LIVE</span>
+      <button id="lm-center" class="lm-center" type="button">◎ Center</button>
+      <div id="lm-eta" class="lm-eta">Rider location kosam waiting…</div>`;
+    LIVE.el.querySelector("#lm-center").addEventListener("click", () => { LIVE.fitted = false; paintLive(); });
+    LIVE.tick = setInterval(paintLive, 10000);
+  }
+  slot.appendChild(LIVE.el);
+  if (LIVE.email !== o.assignedTo) {
+    if (LIVE.unsub) LIVE.unsub();
+    LIVE.email = o.assignedTo;
+    LIVE.unsub = onSnapshot(doc(db, "riderLoc", o.assignedTo), (d) => { LIVE.last = d.exists() ? d.data() : null; paintLive(); }, () => {});
+  }
+  loadLeaflet().then(() => {
+    if (!LIVE.el) return;
+    if (!LIVE.map) {
+      LIVE.map = window.L.map(LIVE.el.querySelector("#lm-map"), { zoomControl: false, attributionControl: true }).setView(KNGR_CENTER, 14);
+      window.L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(LIVE.map);
+    } else LIVE.map.invalidateSize();
+    paintLive();
+  }).catch(() => {
+    const e = document.getElementById("lm-eta");
+    if (e) e.textContent = "Map load avvaledhu (internet check cheyandi). Rider ki call cheyochu.";
+  });
+}
+
+function paintLive() {
+  const o = LIVE.o;
+  const etaEl = document.getElementById("lm-eta");
+  if (!o || !etaEl) return;
+  const L = window.L;
+  const loc = LIVE.last && typeof LIVE.last.lat === "number" ? { lat: LIVE.last.lat, lng: LIVE.last.lng } : null;
+  const home = o.location && typeof o.location.lat === "number" ? o.location : null;
+  const at = LIVE.last && LIVE.last.at && LIVE.last.at.seconds ? LIVE.last.at.seconds : 0;
+  const ageS = at ? Math.max(0, Math.round(Date.now() / 1000 - at)) : null;
+  if (L && LIVE.map) {
+    const icon = (html, cls) => L.divIcon({ html, className: "lm-pin " + cls, iconSize: [40, 40], iconAnchor: [20, 20] });
+    if (home && !LIVE.home) LIVE.home = L.marker([home.lat, home.lng], { icon: icon("🏠", "home"), title: "Mee illu" }).addTo(LIVE.map);
+    if (loc) {
+      if (!LIVE.rider) LIVE.rider = L.marker([loc.lat, loc.lng], { icon: icon("🛵", "rider"), title: o.assignedName || "Rider" }).addTo(LIVE.map);
+      else LIVE.rider.setLatLng([loc.lat, loc.lng]);
+    }
+    if (!LIVE.fitted && (loc || home)) {
+      const pts = [loc, home].filter(Boolean).map((p) => [p.lat, p.lng]);
+      if (pts.length > 1) LIVE.map.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
+      else LIVE.map.setView(pts[0], 15);
+      LIVE.fitted = true;
+    }
+  }
+  const ago = ageS == null ? "" : ageS < 60 ? `${ageS} sec munde` : `${Math.round(ageS / 60)} min munde`;
+  if (!loc) etaEl.innerHTML = `🛵 ${esc(o.assignedName || "Rider")} bayaluderaaru. Location twaralo kanipisthundhi…`;
+  else if (ageS != null && ageS > 180) etaEl.innerHTML = `⚠ Rider location ${esc(ago)} update ayyindhi (net / GPS problem undochu). Avasaram ayithe call cheyandi.`;
+  else if (home) {
+    const km = distKm(loc, home);
+    etaEl.innerHTML = `Arrive in <b>~${Math.max(1, Math.ceil(km * 3 + 1))} min</b> · ${km < 1 ? Math.round(km * 1000) + " m" : km.toFixed(1) + " km"} dooram<small>Updated ${esc(ago)}</small>`;
+  } else etaEl.innerHTML = `🛵 ${esc(o.assignedName || "Rider")} mee vaipu vasthunnaru<small>Updated ${esc(ago)}</small>`;
 }
 
 // ---------------------------------------------------------------------

@@ -164,7 +164,14 @@ function teamHTML() {
         <input id="m-phone" class="input" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit number"></div>
       <label class="label" for="m-role">Role</label>
       <select id="m-role" class="input">${roleOptions()}</select>
-      <p class="muted" style="margin:0;font-size:13px"><b>Team</b>: anni orders manage · <b>Delivery</b>: thanaki assign chesinavi maatrame · <b>Admin</b>: menu, settings, team (owner maatrame ivvagalaru)</p>
+      <div id="m-rest-box" class="stack" hidden>
+        <label class="label" for="m-rest">Ye restaurant?</label>
+        <select id="m-rest" class="input">
+          <option value="">— Restaurant select cheyandi —</option>
+          ${getRestaurants().map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("")}
+        </select>
+      </div>
+      <p class="muted" style="margin:0;font-size:13px"><b>Team</b>: anni orders manage · <b>Delivery</b>: thanaki assign chesinavi maatrame · <b>Restaurant</b>: aa restaurant orders, stock · <b>Admin</b>: menu, settings, team (owner maatrame ivvagalaru)</p>
       <button id="m-add" class="btn btn-primary btn-block" type="submit">Add member</button>
       <p id="m-err" class="err" role="alert"></p>
     </form>
@@ -204,6 +211,7 @@ function memberRow(s, isOwnerRow) {
       <strong>${esc(s.name || s.id)}</strong>
       <span class="muted" style="margin:0">${esc(s.id)}${s.phone ? " · " + esc(formatPhone(s.phone)) : ""}</span>
       <span><span class="badge badge-${esc(isOwnerRow ? "owner" : s.role)}">${esc(isOwnerRow ? "Owner" : ROLE_LABEL[s.role] || s.role)}</span>
+      ${s.role === "restaurant" ? `<span class="badge">🍛 ${esc((getRestaurants().find((r) => r.id === s.restaurantId) || {}).name || "Restaurant ledhu!")}</span>` : ""}
       ${off ? '<span class="badge badge-off">Paused</span>' : ""}
       ${s.pinHash ? '<span class="badge">PIN ✓</span>' : '<span class="badge badge-off">PIN set avvaledhu</span>'}</span>
       <div class="dev-list">${deviceRows(s.id, devEditable)}</div>
@@ -251,6 +259,7 @@ function bindTeam() {
   refreshTeamList();
   const $ = (id) => document.getElementById(id);
   $("m-phone").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 10); });
+  $("m-role").addEventListener("change", () => { $("m-rest-box").hidden = $("m-role").value !== "restaurant"; });
 
   $("add-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -264,14 +273,17 @@ function bindTeam() {
     if (!EMAIL_RE.test(email)) return err("Sariaina Gmail ivvandi (…@gmail.com).");
     if (digits && !isValidIndianMobile(digits)) return err("Mobile 10 digits undali (leka khaali ga vadileyandi).");
     if (OWNER_EMAILS.includes(email)) return err("Ee Gmail already Owner.");
+    const restaurantId = role === "restaurant" ? $("m-rest").value : "";
+    if (role === "restaurant" && !restaurantId) return err("Ye restaurant ki ee member? Select cheyandi.");
     const btn = $("m-add");
     btn.disabled = true;
     try {
       const ref = doc(db, "staff", email);
       const old = await getDoc(ref);
       if (old.exists()) return err(`Ee Gmail already "${old.data().name}" peru tho undhi.`);
-      await setDoc(ref, { name, email, phone: digits ? "+91" + digits : "", role, active: true, createdAt: serverTimestamp(), addedBy: me.email });
+      await setDoc(ref, { name, email, phone: digits ? "+91" + digits : "", role, ...(restaurantId ? { restaurantId } : {}), active: true, createdAt: serverTimestamp(), addedBy: me.email });
       $("add-form").reset();
+      $("m-rest-box").hidden = true;
       toast(`${name} added (${ROLE_LABEL[role]}). Ippudu vaallu Gmail tho login avvali.`);
     } catch (ex) {
       console.error(ex);

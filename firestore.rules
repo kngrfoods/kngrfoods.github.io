@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// KNGR Foods — Firestore security rules (R3.5: + Google customers, favourites, delete account)
+// KNGR Foods — Firestore security rules (R4: + restaurant panel, trips, rider live location, delivery OTP)
 // Ee text motham Firebase console → Firestore Database → Rules tab lo paste chesi "Publish" cheyandi.
 // Owner Gmail marchali ante kinda isOwner() lo + firebase.js lo OWNERS rendu chotla marchali.
 
@@ -60,6 +60,11 @@ service cloud.firestore {
 
     function isTeam() {
       return isAdmin() || isStaff('team');
+    }
+
+    // Restaurant staff → thana restaurant ID (Admin → Team lo link chesindhi)
+    function myRestId() {
+      return isStaff('restaurant') ? get(staffPath()).data.get('restaurantId', '') : '';
     }
 
     // ---------- Staff (Document ID = Gmail) ----------
@@ -128,6 +133,9 @@ service cloud.firestore {
       allow create, update: if isAdmin()
         && request.resource.data.name is string
         && request.resource.data.name.size() > 1;
+      // Restaurant owner: Shop OPEN / CLOSED maatrame
+      allow update: if myRestId() == rid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isOpen', 'updatedAt']);
       allow delete: if isAdmin();
 
       match /menu/{itemId} {
@@ -136,6 +144,9 @@ service cloud.firestore {
           && request.resource.data.name is string
           && request.resource.data.price is number
           && request.resource.data.price > 0;
+        // Restaurant owner: item Available / Sold out maatrame (price kaadu)
+        allow update: if myRestId() == rid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['available', 'updatedAt']);
         allow delete: if isAdmin();
       }
     }
@@ -174,12 +185,19 @@ service cloud.firestore {
                 || d.total <= get(/databases/$(database)/documents/settings/app).data.get('codLimit', 0)));
     }
 
+    // Rider type chesina OTP correct ga undali (patha orders ki OTP ledhu → ok)
+    function otpOK(orderId) {
+      return !exists(/databases/$(database)/documents/orders/$(orderId)/private/otp)
+        || request.resource.data.get('otpEntered', '') == get(/databases/$(database)/documents/orders/$(orderId)/private/otp).data.code;
+    }
+
     // ---------- Orders (Part 2) ----------
     match /orders/{orderId} {
       // Customer thana orders maatrame; team andari orders chudochu
       allow read: if signedIn() && (resource.data.uid == request.auth.uid
         || isTeam()
-        || (isStaff('delivery') && resource.data.assignedTo == myEmail()));
+        || (isStaff('delivery') && resource.data.assignedTo == myEmail())
+        || (isGoogle() && resource.data.restaurantId == myRestId()));
 
       // Customer kotha order (COD maatrame — online payment R8 lo)
       allow create: if signedIn()
@@ -203,9 +221,18 @@ service cloud.firestore {
       allow update: if isTeam()
         || (isStaff('delivery')
             && resource.data.assignedTo == myEmail()
-            && request.resource.data.status in ['picked_up', 'delivered']
+            && ((resource.data.status == 'ready' && request.resource.data.status == 'picked_up')
+                || (resource.data.status == 'picked_up' && request.resource.data.status == 'delivered' && otpOK(orderId)))
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-                 ['status', 'statusBy', 'updatedAt', 'pickedAt', 'deliveredAt', 'deliveredBy', 'paymentStatus', 'codCollected']))
+                 ['status', 'statusBy', 'updatedAt', 'pickedAt', 'deliveredAt', 'deliveredBy', 'paymentStatus', 'codCollected', 'otpEntered']))
+        // Restaurant: thana orders ni Accept / Reject / Cooking / Ready maatrame
+        || (isGoogle()
+            && resource.data.restaurantId == myRestId()
+            && ((resource.data.status == 'placed' && request.resource.data.status in ['accepted', 'rejected'])
+                || (resource.data.status == 'accepted' && request.resource.data.status in ['cooking', 'ready'])
+                || (resource.data.status == 'cooking' && request.resource.data.status == 'ready'))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+                 ['status', 'statusBy', 'updatedAt', 'acceptedAt', 'cookingAt', 'readyAt', 'rejectedAt', 'prepMins', 'rejectReason']))
         || (signedIn()
             && resource.data.uid == request.auth.uid
             && resource.data.status == 'placed'
@@ -213,6 +240,31 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledBy', 'updatedAt']));
 
       allow delete: if isAdmin();
+
+      // Delivery OTP — customer & team maatrame chudagalaru (rider kaadu)
+      match /private/{docId} {
+        allow read: if signedIn() && (get(/databases/$(database)/documents/orders/$(orderId)).data.uid == request.auth.uid || isTeam());
+        allow create: if signedIn()
+          && docId == 'otp'
+          && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.uid == request.auth.uid
+          && request.resource.data.code is string
+          && request.resource.data.code.matches('^[0-9]{4}$');
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    // ---------- Config (R4): area → rider list. Login ayina vaallu chadavochu, admin maatrame marchadam ----------
+    match /config/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // ---------- Rider live location (R4) — rider thana location maatrame update ----------
+    match /riderLoc/{email} {
+      allow read: if signedIn();
+      allow write: if isAdmin()
+        || (isGoogle() && myEmail() == email && (isStaff('delivery') || isTeam())
+            && request.resource.data.keys().hasOnly(['lat', 'lng', 'acc', 'online', 'name', 'at']));
     }
 
     // ---------- Coupons (R3) — andaru chudochu, Admin maatrame marchagaladu ----------

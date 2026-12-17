@@ -4,8 +4,9 @@
 // Firestore lo "settings/app" document lo save avuthundhi. Customer app idhe chaduvuthundhi.
 
 import { db } from "./firebase.js";
-import { doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { esc, toast, isValidIndianMobile, DEFAULT_SLOTS, SLOT_KEYS, minutesOf } from "./ui.js";
+import { doc, getDoc, getDocs, setDoc, collection, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { esc, toast, isValidIndianMobile, DEFAULT_SLOTS, SLOT_KEYS, minutesOf, DEFAULT_TRIPS, DEFAULT_AREAS, to12h } from "./ui.js";
+import { OWNERS } from "./firebase.js";
 
 export const DEFAULT_SETTINGS = {
   acceptingOrders: true,
@@ -19,6 +20,7 @@ export const DEFAULT_SETTINGS = {
   slotsEnabled: true,
   advanceOrders: true,    // tomorrow / mundhuga order
   slots: DEFAULT_SLOTS,
+  trips: DEFAULT_TRIPS,
   supportPhone: "",
   whatsappPhone: "",
   supportEmail: "kngrfoods@gmail.com",
@@ -32,15 +34,34 @@ export function mergeSettings(data) {
   const slots = {};
   SLOT_KEYS.forEach((k) => { slots[k] = { ...DEFAULT_SLOTS[k], ...((data && data.slots && data.slots[k]) || {}) }; });
   s.slots = slots;
+  const trips = {};
+  SLOT_KEYS.forEach((k) => { trips[k] = (data && data.trips && Array.isArray(data.trips[k]) && data.trips[k].length) ? data.trips[k] : DEFAULT_TRIPS[k]; });
+  s.trips = trips;
   return s;
 }
 
 export async function renderSettings(view) {
   view.innerHTML = `<div class="card"><div class="skeleton" style="height:220px"></div></div>`;
   let s = mergeSettings();
+  let areas = DEFAULT_AREAS;
+  let riders = { areas: {} };
+  let people = Object.entries(OWNERS).map(([email, name]) => ({ email, name, phone: "" }));
   try {
-    const snap = await getDoc(doc(db, "settings", "app"));
+    const [snap, home, rc, st] = await Promise.all([
+      getDoc(doc(db, "settings", "app")),
+      getDoc(doc(db, "settings", "home")),
+      getDoc(doc(db, "config", "riders")).catch(() => null),
+      getDocs(collection(db, "staff")).catch(() => null)
+    ]);
     if (snap.exists()) s = mergeSettings(snap.data());
+    if (home.exists() && Array.isArray(home.data().areas) && home.data().areas.length) areas = home.data().areas;
+    if (rc && rc.exists()) riders = { areas: {}, ...rc.data() };
+    if (st) st.docs.forEach((d) => {
+      const x = d.data();
+      if (x.active === false || !["delivery", "team", "admin", "owner"].includes(x.role)) return;
+      const ex = people.find((p) => p.email === d.id);
+      if (ex) { ex.phone = x.phone || ""; ex.name = x.name || ex.name; } else people.push({ email: d.id, name: x.name || d.id, phone: x.phone || "" });
+    });
   } catch (ex) {
     toast("Settings load avvaledhu: " + (ex.code || ex.message), "bad");
   }
@@ -109,6 +130,32 @@ export async function renderSettings(view) {
       <label class="check"><input id="s-adv" type="checkbox" ${s.advanceOrders ? "checked" : ""}> Advance orders (tomorrow ki, leka slot start kakamundhe)</label>
       ${SLOT_KEYS.map(slotBox).join("")}
       <p class="muted" style="margin:0">Prathi restaurant ki slot OFF / custom last order time: <b>Restaurants &amp; Menu → Edit</b> lo.</p>
+
+      <h2 class="h3" style="margin-top:8px">🛵 Rider trips</h2>
+      <p class="muted" style="margin:0;font-size:13px">"Orders varaku" time lopu vachina orders aa trip lo. "Bayaluderu" = rider Kashinagar nunchi start ayye time. Customer ki delivery time deeni batti lekka.</p>
+      ${SLOT_KEYS.map((k) => `
+        <fieldset class="slot-box">
+          <legend><b>${esc(s.slots[k].label)}</b> trips</legend>
+          ${[0, 1, 2].map((i) => {
+            const t = s.trips[k][i] || { cut: "", dep: "" };
+            return `<div class="row-2">
+              <div class="stack"><label class="label" for="tr-${k}-${i}-c">Trip ${i + 1}: orders varaku</label><input id="tr-${k}-${i}-c" class="input" type="time" value="${esc(t.cut)}"></div>
+              <div class="stack"><label class="label" for="tr-${k}-${i}-d">Trip ${i + 1}: bayaluderu</label><input id="tr-${k}-${i}-d" class="input" type="time" value="${esc(t.dep)}"></div>
+            </div>`;
+          }).join("")}
+          <p class="muted" style="margin:0;font-size:12px">Trip 3 avasaram lekapothe khaali ga vadileyandi.</p>
+        </fieldset>`).join("")}
+
+      <h2 class="h3" style="margin-top:8px">📍 Area → Rider (auto-assign)</h2>
+      <p class="muted" style="margin:0;font-size:13px">Order vachina ventane aa area rider ki automatic ga vellipothundhi. Rider offline unte vere online rider ki.</p>
+      <div class="ar-grid">
+        ${areas.map((a, i) => `
+          <label class="label" for="ar-${i}">${esc(a.name)}${a.km ? ` <span class="muted">(${esc(a.km)} km)</span>` : ""}</label>
+          <select id="ar-${i}" class="input" data-area="${esc(a.name)}">
+            <option value="">— Evaru (manual) —</option>
+            ${people.map((p) => `<option value="${esc(p.email)}" ${riders.areas[a.name] === p.email ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+          </select>`).join("")}
+      </div>
       <button id="s-save" class="btn btn-primary btn-block" type="submit">Save settings</button>
       <p id="s-err" class="err" role="alert"></p>
     </div>
@@ -157,6 +204,25 @@ export async function renderSettings(view) {
       supportEmail: $("s-mail").value.trim(),
       businessAddress: $("s-addr").value.trim() || DEFAULT_SETTINGS.businessAddress
     };
+    const trips = {};
+    for (const k of SLOT_KEYS) {
+      const list = [];
+      for (const i of [0, 1, 2]) {
+        const c = $(`tr-${k}-${i}-c`).value, d = $(`tr-${k}-${i}-d`).value;
+        if (!c && !d) continue;
+        if (!c || !d) return err(`${slots[k].label} Trip ${i + 1}: rendu times ivvandi.`);
+        if (minutesOf(d) < minutesOf(c)) return err(`${slots[k].label} Trip ${i + 1}: bayaluderu time "orders varaku" tarvatha undali.`);
+        if (list.length && minutesOf(c) <= minutesOf(list[list.length - 1].cut)) return err(`${slots[k].label}: trips time order lo undali.`);
+        list.push({ cut: c, dep: d });
+      }
+      if (!list.length) return err(`${slots[k].label}: kanisam okka trip undali.`);
+      trips[k] = list;
+    }
+    data.trips = trips;
+    const map = {};
+    view.querySelectorAll("[data-area]").forEach((sel) => { if (sel.value) map[sel.dataset.area] = sel.value; });
+    const ppl = {};
+    people.forEach((p) => { if (Object.values(map).includes(p.email)) ppl[p.email.replace(/\./g, ",")] = { name: p.name, phone: p.phone || "" }; });
     if (data.deliveryCharge < 0 || data.deliveryCharge > 200) return err("Delivery charge ₹0–₹200 madhya undali.");
     if (data.taxPercent < 0 || data.taxPercent > 28) return err("Tax 0–28% madhya undali.");
     if (phone && !isValidIndianMobile(phone)) return err("Support phone 10 digits undali.");
@@ -165,6 +231,7 @@ export async function renderSettings(view) {
     btn.disabled = true;
     try {
       await setDoc(doc(db, "settings", "app"), { ...data, updatedAt: serverTimestamp() }, { merge: true });
+      await setDoc(doc(db, "config", "riders"), { areas: map, people: ppl, updatedAt: serverTimestamp() });
       toast("Settings saved ✓");
     } catch (ex) {
       console.error(ex);

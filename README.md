@@ -139,3 +139,12 @@ Kashinagar local restaurants nunchi food delivery app.
 2. **firestore.rules** Firebase lo paste chesi **Publish** (Gmail customers orders kosam — idhi lekapothe vaalla orders fail).
 3. Admin → Settings: WhatsApp number, support email, business address (PIN code tho) ichi Save.
 4. Policies pages (Terms, Privacy, Refund, Delivery, Contact) Cashfree approval ki kavali — okasari chadivi, marpulu unte cheppandi.
+
+## R4 — Restaurant panel, trips, auto-assign, live tracking, delivery OTP (Dec 2026)
+1. Zip lo anni files GitHub lo upload (restaurant.js puuthiga kotha version).
+2. **firestore.rules** Firebase lo paste chesi **Publish** — restaurant panel, rider location, OTP anni deeni meeda pani chestayi.
+3. Admin → **Settings**: Rider trips timings check, **Area → Rider** prathi area ki rider select chesi **Save**.
+4. Admin → **Team**: prathi restaurant owner Gmail ni role **Restaurant** + aa restaurant select chesi add. Vaallu `kngrfoods.github.io/restaurant.html` lo Google login → device approve → PIN.
+5. Riders `team.html` lo **Online avvu** nokkali. Picked up ayyaka page open ga, screen ON unchali (live location).
+6. Delivery appudu customer cheppina 4-digit OTP type chesthe ne Delivered avuthundhi.
+7. Firebase "index kavali" ani error lo link vasthe aa link open chesi **Create index** nokkandi (okkasari).
