@@ -148,3 +148,9 @@ Kashinagar local restaurants nunchi food delivery app.
 5. Riders `team.html` lo **Online avvu** nokkali. Picked up ayyaka page open ga, screen ON unchali (live location).
 6. Delivery appudu customer cheppina 4-digit OTP type chesthe ne Delivered avuthundhi.
 7. Firebase "index kavali" ani error lo link vasthe aa link open chesi **Create index** nokkandi (okkasari).
+
+## R5 — Ratings, complaints, refer & earn, birthday, block (Dec 2026)
+1. Zip files GitHub lo upload (kotha file: **admin-care.js**).
+2. **firestore.rules** Firebase lo paste → **Publish**.
+3. Admin → **Customer care** tab: complaints, referral rewards, birthdays, customer block, reviews.
+4. Admin → Settings: "Refer & earn reward" amount set chesi Save.

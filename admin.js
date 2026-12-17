@@ -11,6 +11,7 @@ import { startRestaurants, renderRestaurants, getRestaurants } from "./admin-res
 import { renderSettings } from "./admin-settings.js";
 import { renderHomeSettings } from "./admin-home.js";
 import { renderCoupons } from "./admin-coupons.js";
+import { renderCare } from "./admin-care.js";
 
 const root = document.getElementById("app");
 let me = null;
@@ -39,6 +40,7 @@ const TABS = [
   ["restaurants", "Restaurants & Menu"],
   ["home", "Home & App"],
   ["offers", "Offers & Coupons"],
+  ["care", "Customer care"],
   ["team", "Team"],
   ["settings", "Settings"]
 ];
@@ -70,6 +72,7 @@ function renderView() {
   else if (current === "restaurants") renderRestaurants(v);
   else if (current === "home") renderHomeSettings(v);
   else if (current === "offers") renderCoupons(v);
+  else if (current === "care") renderCare(v, me);
   else renderSettings(v);
 }
 

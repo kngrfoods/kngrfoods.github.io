@@ -104,6 +104,7 @@ function paintList() {
           ${c.expires ? `<span class="badge">Till ${esc(c.expires)}</span>` : ""}
           ${c.perUser ? `<span class="badge">${Number(c.perUser)}×/customer</span>` : ""}
           ${c.show === false ? '<span class="badge">Hidden</span>' : ""}
+          ${c.uid ? '<span class="badge">👤 Personal (okka customer ki)</span>' : ""}
         </span>
       </div>
       <div class="actions" style="flex-wrap:wrap">

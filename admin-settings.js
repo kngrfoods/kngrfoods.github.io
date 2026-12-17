@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS = {
   slots: DEFAULT_SLOTS,
   trips: DEFAULT_TRIPS,
   supportPhone: "",
+  referReward: 30,
   whatsappPhone: "",
   supportEmail: "kngrfoods@gmail.com",
   businessAddress: "Kashinagar, Odisha, India",
@@ -118,6 +119,7 @@ export async function renderSettings(view) {
       <label class="label" for="s-wa">WhatsApp number (khaali = paina number)</label>
       <div class="phone-row"><span class="phone-cc">+91</span>
         <input id="s-wa" class="input" type="tel" inputmode="numeric" maxlength="10" value="${esc((s.whatsappPhone || "").replace(/^\+91/, ""))}" placeholder="10-digit number"></div>
+      ${num("s-ref", "Refer & earn reward (₹, iddariki)", s.referReward, 0, 200)}
       <label class="label" for="s-mail">Support email</label>
       <input id="s-mail" class="input" type="email" maxlength="60" value="${esc(s.supportEmail || "")}">
       <label class="label" for="s-addr">Business address (Contact Us page lo, PIN code tho)</label>
@@ -202,6 +204,7 @@ export async function renderSettings(view) {
       supportPhone: phone ? "+91" + phone : "",
       whatsappPhone: $("s-wa").value.trim() ? "+91" + $("s-wa").value.trim() : "",
       supportEmail: $("s-mail").value.trim(),
+      referReward: n("s-ref"),
       businessAddress: $("s-addr").value.trim() || DEFAULT_SETTINGS.businessAddress
     };
     const trips = {};

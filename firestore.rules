@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// KNGR Foods — Firestore security rules (R4: + restaurant panel, trips, rider live location, delivery OTP)
+// KNGR Foods — Firestore security rules (R5: + ratings, complaints, refer & earn, birthday, block)
 // Ee text motham Firebase console → Firestore Database → Rules tab lo paste chesi "Publish" cheyandi.
 // Owner Gmail marchali ante kinda isOwner() lo + firebase.js lo OWNERS rendu chotla marchali.
 
@@ -109,6 +109,8 @@ service cloud.firestore {
       // Password account: phone = login number. Google account: sariaina +91 number undali.
       allow create, update: if signedIn()
         && request.auth.uid == uid
+        // Block ayina vaallu thamantha unblock cheyaleru
+        && request.resource.data.get('blocked', false) == (resource == null ? false : resource.data.get('blocked', false))
         && (myPhone() != 'none'
             ? request.resource.data.phone == myPhone()
             : (request.resource.data.phone is string
@@ -116,6 +118,9 @@ service cloud.firestore {
         && request.resource.data.get('favRests', []).size() <= 50
         && request.resource.data.get('favItems', []).size() <= 50
         && request.resource.data.get('addresses', []).size() <= 6;
+      // Admin: block / unblock, birthday gift mark
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['blocked', 'blockedBy', 'blockedAt', 'bdayGift']);
       // Customer thana account delete cheyochu; Admin kuda
       allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
     }
@@ -133,6 +138,16 @@ service cloud.firestore {
       allow create, update: if isAdmin()
         && request.resource.data.name is string
         && request.resource.data.name.size() > 1;
+      // R5: Customer rating ichinappudu ratingSum / ratingCount +1 (kotha review tho kalipi maatrame)
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ratingSum', 'ratingCount', 'lastReview'])
+        && request.resource.data.ratingCount == resource.data.get('ratingCount', 0) + 1
+        && !exists(/databases/$(database)/documents/reviews/$(request.resource.data.lastReview))
+        && existsAfter(/databases/$(database)/documents/reviews/$(request.resource.data.lastReview))
+        && getAfter(/databases/$(database)/documents/reviews/$(request.resource.data.lastReview)).data.rid == rid
+        && getAfter(/databases/$(database)/documents/reviews/$(request.resource.data.lastReview)).data.uid == request.auth.uid
+        && request.resource.data.ratingSum == resource.data.get('ratingSum', 0)
+             + getAfter(/databases/$(database)/documents/reviews/$(request.resource.data.lastReview)).data.stars;
       // Restaurant owner: Shop OPEN / CLOSED maatrame
       allow update: if myRestId() == rid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isOpen', 'updatedAt']);
@@ -174,6 +189,7 @@ service cloud.firestore {
         ? d.get('discount', 0) == 0
         : (exists(/databases/$(database)/documents/coupons/$(d.couponCode))
            && get(/databases/$(database)/documents/coupons/$(d.couponCode)).data.active == true
+           && get(/databases/$(database)/documents/coupons/$(d.couponCode)).data.get('uid', request.auth.uid) == request.auth.uid
            && d.itemTotal >= get(/databases/$(database)/documents/coupons/$(d.couponCode)).data.get('minOrder', 0));
     }
 
@@ -212,6 +228,8 @@ service cloud.firestore {
         && request.resource.data.total is number
         && request.resource.data.total > 0
         && billOK(request.resource.data)
+        && (!exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('blocked', false) == false)
         && couponOK(request.resource.data)
         && codOK(request.resource.data)
         && exists(/databases/$(database)/documents/restaurants/$(request.resource.data.restaurantId));
@@ -265,6 +283,41 @@ service cloud.firestore {
       allow write: if isAdmin()
         || (isGoogle() && myEmail() == email && (isStaff('delivery') || isTeam())
             && request.resource.data.keys().hasOnly(['lat', 'lng', 'acc', 'online', 'name', 'at']));
+    }
+
+    // ---------- R5: Reviews (prathi delivered order ki okkate) ----------
+    match /reviews/{orderId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(orderId)).data.uid == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(orderId)).data.status == 'delivered'
+        && request.resource.data.rid == get(/databases/$(database)/documents/orders/$(orderId)).data.restaurantId
+        && request.resource.data.stars is int
+        && request.resource.data.stars >= 1 && request.resource.data.stars <= 5
+        && request.resource.data.get('text', '').size() <= 200;
+      allow update, delete: if isAdmin();
+    }
+
+    // ---------- R5: Complaints ----------
+    match /complaints/{id} {
+      allow read: if isTeam() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.uid == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.text is string && request.resource.data.text.size() <= 400;
+      allow update: if isTeam();
+      allow delete: if isAdmin();
+    }
+
+    // ---------- R5: Referral codes (code → customer) ----------
+    match /refCodes/{code} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && code.matches('^[A-Z0-9]{4,10}$');
+      allow update, delete: if isAdmin();
     }
 
     // ---------- Coupons (R3) — andaru chudochu, Admin maatrame marchagaladu ----------

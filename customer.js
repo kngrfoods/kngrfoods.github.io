@@ -8,7 +8,7 @@ import {
   reauthenticateWithCredential, updatePassword, deleteUser
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  collection, collectionGroup, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, query, where, serverTimestamp, increment
+  collection, collectionGroup, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, query, where, serverTimestamp, increment
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { renderLogin, phoneOf, isGoogleUser, GOOGLE_SVG, googleError } from "./auth.js";
 import { esc, toast, to12h, isOpenNow, rupees, formatPhone, loadingHTML, isValidIndianMobile, DEFAULT_AREAS, SLOT_KEYS, minutesOf, dateKey, dayLabel, slotText, tripFor, etaFor, etaText as etaWin, distKm } from "./ui.js";
@@ -24,6 +24,8 @@ const S = {
   profile: null,          // users/{uid}
   settings: mergeSettings(),
   coupons: [],            // R3 offers
+  myReviews: {},          // R5: orderId -> review
+  myComplaints: [],       // R5
   slotCounts: {},         // "2026-12-16_lunch" -> orders count
   restaurants: [],
   items: [],              // anni restaurants menu items (rid tho)
@@ -40,6 +42,7 @@ const S = {
 };
 let unsubOrders = null;
 let unsubTrack = null;
+let unsubMine = [];
 let pendingDetails = null;   // login mundhu cart lo type chesina peru/address
 
 // ---------------------------------------------------------------------
@@ -117,6 +120,7 @@ onAuthStateChanged(auth, async (user) => {
   S.profile = null;
   if (unsubOrders) { unsubOrders(); unsubOrders = null; }
   S.orders = [];
+  if (!user) { unsubMine.forEach((u) => u()); unsubMine = []; S.myReviews = {}; S.myComplaints = []; }
   if (user) {
     try {
       const p = await getDoc(doc(db, "users", user.uid));
@@ -130,6 +134,18 @@ onAuthStateChanged(auth, async (user) => {
     }
     if (pendingDetails) { S.profile = { ...(S.profile || {}), ...pendingDetails }; pendingDetails = null; }
     if (!prefApplied && S.profile && S.profile.foodPref === "veg") { S.vegOnly = true; prefApplied = true; }
+    unsubMine.forEach((u) => u());
+    unsubMine = [
+      onSnapshot(query(collection(db, "reviews"), where("uid", "==", user.uid)), (snap) => {
+        S.myReviews = {};
+        snap.docs.forEach((d) => { S.myReviews[d.id] = d.data(); });
+        refresh();
+      }, () => {}),
+      onSnapshot(query(collection(db, "complaints"), where("uid", "==", user.uid)), (snap) => {
+        S.myComplaints = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        if (route().name === "order" && LIVE.o) { const box = document.getElementById("track"); if (box) paintTrack(box, LIVE.o); }
+      }, () => {})
+    ];
     unsubOrders = onSnapshot(query(collection(db, "orders"), where("uid", "==", user.uid)), (snap) => {
       S.orders = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
         .sort((a, b) => (b.createdAt?.seconds || 9e12) - (a.createdAt?.seconds || 9e12));
@@ -350,6 +366,7 @@ function paintHomeSections() {
   const featured = S.restaurants.filter((r) => r.featured);
   const recent = recentItems();
   el.innerHTML = `
+    ${birthdayHTML()}
     ${bannersHTML()}
     <section class="rise d1" aria-label="Categories">
       <h2 class="c-h">What are you craving?</h2>
@@ -458,7 +475,9 @@ function featuredCard(r) {
 }
 
 function ratingHTML(r) {
-  return r.rating ? `<span class="rating">★ ${Number(r.rating).toFixed(1)}</span>` : `<span class="rating new">NEW</span>`;
+  const n = Number(r.ratingCount || 0);
+  if (!n) return `<span class="rating new">NEW</span>`;
+  return `<span class="rating" title="${n} ratings">★ ${(Number(r.ratingSum || 0) / n).toFixed(1)}<small> (${n})</small></span>`;
 }
 
 function recentItems() {
@@ -662,9 +681,11 @@ function renderRestaurant(el, rid) {
         ${best.length ? `<h2 class="cat-title">★ Bestsellers &amp; Specials</h2>${best.map((it) => itemRow(it, can)).join("")}` : ""}
         ${catKeys.map((cat) => `<h2 class="cat-title">${esc(cat)}</h2>${groups[cat].map((it) => itemRow(it, can)).join("")}`).join("")}`}
     </div>
+    <div id="rv-list"></div>
   </div>`;
 
   document.getElementById("veg-only-r").addEventListener("click", () => { S.vegOnly = !S.vegOnly; render(); });
+  loadReviews(rid);
   document.getElementById("menu-list").addEventListener("click", (e) => {
     const b = e.target.closest("[data-add],[data-inc],[data-dec]");
     if (!b) return;
@@ -783,6 +804,7 @@ function liveOrders() { return S.orders.filter((o) => !["cancelled", "rejected"]
 function couponError(c, itemTotal) {
   if (!c) return "Ee coupon code ledhu.";
   if (c.active === false) return "Ee coupon ippudu OFF lo undhi.";
+  if (c.uid && (!S.user || c.uid !== S.user.uid)) return "Ee coupon vere customer di.";
   if (c.expires && c.expires < dateKey()) return "Ee coupon expire ayyindhi.";
   if (c.rid && c.rid !== cart.rid) {
     const r = S.restaurants.find((x) => x.id === c.rid);
@@ -1007,7 +1029,7 @@ function paintCoupons() {
   if (!box || !list || !msg) return;
   const itemTotal = cartLines().reduce((a, l) => a + l.price * l.qty, 0);
   const today = dateKey();
-  const offers = S.coupons.filter((c) => c.active !== false && c.show !== false && !(c.expires && c.expires < today) && (!c.rid || c.rid === cart.rid));
+  const offers = S.coupons.filter((c) => (!c.uid || (S.user && c.uid === S.user.uid)) && c.active !== false && c.show !== false && !(c.expires && c.expires < today) && (!c.rid || c.rid === cart.rid));
   if (CO.coupon) {
     const c = S.coupons.find((x) => x.code === CO.coupon);
     const e = couponError(c, itemTotal);
@@ -1079,6 +1101,7 @@ function checkoutProblem() {
   const r = S.restaurants.find((x) => x.id === cart.rid);
   if (!b.lines.length) return "Cart khaali ga undhi.";
   if (s.acceptingOrders === false) return s.closedMessage;
+  if (S.profile && S.profile.blocked) return "Mee account ki orders block ayyayi. KNGR Foods support ki call cheyandi.";
   if (!r) return "Restaurant dorakaledhu.";
   if (r.isOpen === false) return `${r.name} ivvala closed.`;
   if (s.slotsEnabled) {
@@ -1234,6 +1257,7 @@ function bindCheckout() {
         assignedTo: rider ? rider.email : null,
         assignedName: rider ? rider.name || "" : null,
         assignedPhone: rider ? rider.phone || "" : null,
+        ...(!liveOrders().length && (S.profile || {}).refBy ? { refCode: S.profile.refBy, refByUid: S.profile.refByUid || "" } : {}),
         uid: S.user.uid,
         phone,
         customerName: name,
@@ -1450,6 +1474,8 @@ function paintTrack(box, o) {
       ${o.note ? `<p class="muted" style="margin:8px 0 0">Note: ${esc(o.note)}</p>` : ""}
     </section>
 
+    ${rateHTML(o)}
+    ${complaintHTML(o)}
     ${o.status === "placed" ? `<p class="muted" style="margin:0;font-size:13px">Restaurant accept cheyakamundhu maatrame cancel cheyochu.</p>` : ""}
     <div class="row gap" style="flex-wrap:wrap">
       ${support ? `<a class="btn btn-ghost" href="tel:${esc(support)}">${icon("phone")} Help / Call</a>` : ""}
@@ -1460,6 +1486,7 @@ function paintTrack(box, o) {
     </div>
   </div>`;
   mountLive(o);
+  bindCareOnTrack(o);
   const c = document.getElementById("cancel-order");
   if (c) c.addEventListener("click", async () => {
     if (!window.confirm("Ee order cancel cheyala?")) return;
@@ -1470,6 +1497,222 @@ function paintTrack(box, o) {
       toast("Cancel avvaledhu: " + (ex.code === "permission-denied" ? "restaurant already accept chesindhi, help ki call cheyandi" : ex.code || ex.message), "bad");
     }
   });
+}
+
+// ---------------------------------------------------------------------
+// R5: RATINGS ⭐, COMPLAINTS 🆘, REFER & EARN 🎁, BIRTHDAY 🎂
+// ---------------------------------------------------------------------
+const RATE = {};        // orderId -> { stars, rider, text }
+const CMP = {};         // orderId -> { open, type, text }
+const COMPLAINT_TYPES = ["Item miss ayyindhi", "Tappu item vachindhi", "Food baagaledhu / chalaripoyindhi", "Chala late ayyindhi", "Rider behaviour", "Payment / bill problem", "Vere problem"];
+
+function rateHTML(o) {
+  if (o.status !== "delivered") return "";
+  const done = S.myReviews[o.id];
+  if (done) return `<section class="card rise d1 rate-done">⭐ Meeru ${Number(done.stars)}/5 ichharu${done.text ? ` — "${esc(done.text)}"` : ""}. Thank you! 🙏</section>`;
+  const st = RATE[o.id] || (RATE[o.id] = { stars: 0, rider: null, text: "" });
+  return `
+  <section class="card stack rise d1 rate-card" data-rate="${esc(o.id)}">
+    <h2 class="h3" style="margin:0">Food ela undhi? ⭐</h2>
+    <div class="stars" role="radiogroup" aria-label="${esc(o.restaurantName)} rating">
+      ${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="star ${st.stars >= n ? "on" : ""}" data-star="${n}" role="radio" aria-checked="${st.stars === n}" aria-label="${n} star">★</button>`).join("")}
+    </div>
+    ${o.assignedName ? `
+    <div class="row gap" style="flex-wrap:wrap">
+      <span class="muted" style="margin:0">Delivery (${esc(o.assignedName)}):</span>
+      <button type="button" class="chip ${st.rider === true ? "on" : ""}" data-rider="1" aria-pressed="${st.rider === true}">👍 Baagundhi</button>
+      <button type="button" class="chip ${st.rider === false ? "on" : ""}" data-rider="0" aria-pressed="${st.rider === false}">👎 Baagaledhu</button>
+    </div>` : ""}
+    <label class="sr-only" for="rv-${esc(o.id)}">Review</label>
+    <textarea id="rv-${esc(o.id)}" class="input" rows="2" maxlength="200" placeholder="Okka maata raayandi (optional)" style="padding-top:10px;min-height:64px">${esc(st.text)}</textarea>
+    <button class="btn btn-primary btn-block" type="button" data-rate-send ${st.stars ? "" : "disabled"}>Submit rating</button>
+  </section>`;
+}
+
+function complaintHTML(o) {
+  if (o.status === "placed") return "";
+  const mine = S.myComplaints.filter((c) => c.orderId === o.id);
+  const st = CMP[o.id] || (CMP[o.id] = { open: false, type: "", text: "" });
+  return `
+  <section class="card stack rise d2" data-cmp="${esc(o.id)}">
+    ${mine.map((c) => `
+      <div class="cmp-item ${c.status === "resolved" ? "ok" : ""}">
+        <b>${c.status === "resolved" ? "✓ Resolved" : "⏳ Check chesthunnam"}</b> · ${esc(c.type)}
+        ${c.reply ? `<p style="margin:4px 0 0">KNGR Foods: ${esc(c.reply)}</p>` : ""}
+        ${c.couponCode ? `<p style="margin:4px 0 0">🎁 Mee coupon: <span class="coupon-code">${esc(c.couponCode)}</span> (cart lo apply cheyandi)</p>` : ""}
+        ${c.refundAmount ? `<p style="margin:4px 0 0">💸 Refund: ${rupees(c.refundAmount)}${c.refundNote ? " · " + esc(c.refundNote) : ""}</p>` : ""}
+      </div>`).join("")}
+    ${!st.open ? `<button class="btn btn-ghost btn-block" type="button" data-cmp-open>🆘 Ee order lo problem undhi?</button>` : `
+      <h2 class="h3" style="margin:0">Emi problem?</h2>
+      <div class="chips" style="flex-wrap:wrap">${COMPLAINT_TYPES.map((t) => `<button type="button" class="chip ${st.type === t ? "on" : ""}" data-cmp-type="${esc(t)}" aria-pressed="${st.type === t}">${esc(t)}</button>`).join("")}</div>
+      <label class="sr-only" for="cm-${esc(o.id)}">Details</label>
+      <textarea id="cm-${esc(o.id)}" class="input" rows="3" maxlength="400" placeholder="Konchem details raayandi (e.g. 1 Chicken Biryani raaledhu)" style="padding-top:10px;min-height:80px">${esc(st.text)}</textarea>
+      <p class="muted" style="margin:0;font-size:12px">Photo unte ${waLink() ? `<a href="${waLink()}" target="_blank" rel="noopener">WhatsApp lo</a>` : "WhatsApp lo"} order number tho pampandi.</p>
+      <div class="row gap"><button class="btn btn-primary" type="button" data-cmp-send>Send</button><button class="btn btn-ghost" type="button" data-cmp-close>Cancel</button></div>`}
+  </section>`;
+}
+
+function bindCareOnTrack(o) {
+  const rc = document.querySelector(`[data-rate="${CSS.escape(o.id)}"]`);
+  if (rc) {
+    const st = RATE[o.id];
+    rc.addEventListener("input", (e) => { if (e.target.tagName === "TEXTAREA") st.text = e.target.value; });
+    rc.addEventListener("click", async (e) => {
+      const s = e.target.closest("[data-star]");
+      const rd = e.target.closest("[data-rider]");
+      if (s) { st.stars = Number(s.dataset.star); return paintTrack(document.getElementById("track"), o); }
+      if (rd) { st.rider = rd.dataset.rider === "1"; return paintTrack(document.getElementById("track"), o); }
+      if (!e.target.closest("[data-rate-send]") || !st.stars) return;
+      e.target.disabled = true;
+      try {
+        const batch = writeBatch(db);
+        const rv = {
+          uid: S.user.uid, orderId: o.id, orderNo: o.orderNo || "", rid: o.restaurantId, restaurantName: o.restaurantName,
+          stars: st.stars, text: st.text.trim().slice(0, 200), name: String((S.profile || {}).name || "Customer").split(" ")[0],
+          riderEmail: o.assignedTo || "", riderName: o.assignedName || "", riderGood: st.rider, createdAt: serverTimestamp()
+        };
+        batch.set(doc(db, "reviews", o.id), rv);
+        batch.update(doc(db, "restaurants", o.restaurantId), { ratingSum: increment(st.stars), ratingCount: increment(1), lastReview: o.id });
+        await batch.commit();
+        S.myReviews[o.id] = rv;
+        toast("Thank you for rating! ⭐");
+        paintTrack(document.getElementById("track"), o);
+      } catch (ex) {
+        console.error(ex);
+        toast("Save avvaledhu: " + (ex.code === "permission-denied" ? "permission ledhu (kotha rules Publish chesara?)" : ex.code || ex.message), "bad");
+        e.target.disabled = false;
+      }
+    });
+  }
+  const cc = document.querySelector(`[data-cmp="${CSS.escape(o.id)}"]`);
+  if (cc) {
+    const st = CMP[o.id];
+    cc.addEventListener("input", (e) => { if (e.target.tagName === "TEXTAREA") st.text = e.target.value; });
+    cc.addEventListener("click", async (e) => {
+      const t = e.target.closest("[data-cmp-type]");
+      if (e.target.closest("[data-cmp-open]")) { st.open = true; return paintTrack(document.getElementById("track"), o); }
+      if (e.target.closest("[data-cmp-close]")) { st.open = false; return paintTrack(document.getElementById("track"), o); }
+      if (t) { st.type = t.dataset.cmpType; return paintTrack(document.getElementById("track"), o); }
+      if (!e.target.closest("[data-cmp-send]")) return;
+      if (!st.type) return toast("Problem type select cheyandi", "bad");
+      if (st.text.trim().length < 5) return toast("Konchem details raayandi", "bad");
+      e.target.disabled = true;
+      try {
+        const c = {
+          uid: S.user.uid, orderId: o.id, orderNo: o.orderNo || "", rid: o.restaurantId, restaurantName: o.restaurantName,
+          name: (S.profile || {}).name || "", phone: custPhone(), type: st.type, text: st.text.trim().slice(0, 400),
+          total: Number(o.total || 0), status: "open", createdAt: serverTimestamp()
+        };
+        const ref = await addDoc(collection(db, "complaints"), c);
+        S.myComplaints.push({ id: ref.id, ...c });
+        CMP[o.id] = { open: false, type: "", text: "" };
+        toast("Complaint pampamu. Twaralo call / reply chestham 🙏");
+        paintTrack(document.getElementById("track"), o);
+      } catch (ex) {
+        console.error(ex);
+        toast("Pampaledhu: " + (ex.code === "permission-denied" ? "permission ledhu (kotha rules Publish chesara?)" : ex.code || ex.message), "bad");
+        e.target.disabled = false;
+      }
+    });
+  }
+}
+
+// ----- Refer & earn -----
+function makeRefBase() {
+  const nm = String((S.profile || {}).name || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
+  return (nm.length >= 3 ? nm : "KNGR") + custPhone().slice(-3);
+}
+async function ensureRefCode() {
+  if (!S.user || (S.profile || {}).refCode || ensureRefCode.busy) return;
+  ensureRefCode.busy = true;
+  try {
+    let code = makeRefBase();
+    for (let i = 0; i < 4; i++) {
+      const d = await getDoc(doc(db, "refCodes", code));
+      if (!d.exists()) break;
+      if (d.data().uid === S.user.uid) break;
+      code = makeRefBase() + Math.floor(Math.random() * 10);
+    }
+    const ex = await getDoc(doc(db, "refCodes", code));
+    if (!ex.exists()) await setDoc(doc(db, "refCodes", code), { uid: S.user.uid, name: String((S.profile || {}).name || "").split(" ")[0] });
+    await setDoc(doc(db, "users", S.user.uid), { refCode: code, phone: custPhone() }, { merge: true });
+    S.profile = { ...(S.profile || {}), refCode: code };
+    if (route().name === "profile") render();
+  } catch (ex) { console.warn("refcode:", ex.code || ex.message); }
+  ensureRefCode.busy = false;
+}
+function referHTML() {
+  const p = S.profile || {};
+  const amt = Number(S.settings.referReward || 30);
+  const code = p.refCode || "";
+  const share = code ? `https://wa.me/?text=${encodeURIComponent(`KNGR Foods lo Kashinagar food intiki teppinchukondi 🍛\nNaa code ${code} first order lo ivvandi — iddariki ₹${amt} off!\nhttps://kngrfoods.github.io`)}` : "";
+  const canAdd = !p.refBy && !liveOrders().length;
+  return `
+  <section class="card stack rise d2 refer-card">
+    <h2 class="h3" style="margin:0">🎁 Refer &amp; earn</h2>
+    <p class="muted" style="margin:0;font-size:13px">Friend mee code tho first order chesi delivery ayyaka, <b>iddariki ${rupees(amt)} off coupon</b>.</p>
+    <div class="ref-code">${code ? esc(code) : "…"}</div>
+    ${share ? `<a class="btn btn-primary btn-block" href="${share}" target="_blank" rel="noopener">💬 WhatsApp lo share cheyi</a>` : ""}
+    ${p.refBy ? `<p class="muted" style="margin:0;font-size:13px">✓ Friend code <b>${esc(p.refBy)}</b> add ayyindhi. First order delivery ayyaka reward vasthundhi.</p>` : ""}
+    ${canAdd ? `
+      <details class="more"><summary>Friend code undha?</summary>
+        <div class="row" style="gap:8px;margin-top:8px">
+          <label class="sr-only" for="rf-in">Friend code</label>
+          <input id="rf-in" class="input" maxlength="10" placeholder="e.g. RAVI123" style="text-transform:uppercase;flex:1">
+          <button id="rf-add" class="btn btn-ghost" type="button">Add</button>
+        </div>
+      </details>` : ""}
+  </section>`;
+}
+async function addFriendCode() {
+  const inp = document.getElementById("rf-in");
+  const code = String(inp ? inp.value : "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (code.length < 4) return toast("Code sariga type cheyandi", "bad");
+  if (code === (S.profile || {}).refCode) return toast("Mee own code vaadalemu 🙂", "bad");
+  try {
+    const d = await getDoc(doc(db, "refCodes", code));
+    if (!d.exists()) return toast("Ee code ledhu", "bad");
+    if (d.data().uid === S.user.uid) return toast("Mee own code vaadalemu 🙂", "bad");
+    await setDoc(doc(db, "users", S.user.uid), { refBy: code, refByUid: d.data().uid, phone: custPhone() }, { merge: true });
+    S.profile = { ...(S.profile || {}), refBy: code, refByUid: d.data().uid };
+    toast(`${d.data().name || "Friend"} code add ayyindhi 🎉`);
+    render();
+  } catch (ex) { toast("Avvaledhu: " + (ex.code || ex.message), "bad"); }
+}
+
+// ----- Birthday -----
+function isBirthday() {
+  const dob = (S.profile || {}).dob || "";
+  return dob.length === 10 && dob.slice(5) === dateKey().slice(5);
+}
+function birthdayHTML() {
+  if (!S.user || !isBirthday()) return "";
+  const mine = S.coupons.filter((c) => c.uid === S.user.uid && c.active !== false && !(c.expires && c.expires < dateKey()));
+  return `
+  <section class="bday rise" aria-label="Birthday">
+    <div class="bday-cake" aria-hidden="true">🎂</div>
+    <div><b>Happy Birthday ${esc(String(S.profile.name || "").split(" ")[0])}! 🎉</b>
+    <p style="margin:2px 0 0;font-size:13px">${mine.length ? `Mee gift coupon <span class="coupon-code">${esc(mine[0].code)}</span> cart lo undhi.` : "KNGR Foods nunchi mee birthday gift twaralo vasthundhi 🎁"}</p></div>
+  </section>`;
+}
+
+// ----- Restaurant reviews -----
+const REVIEWS = {};
+async function loadReviews(rid) {
+  const el = document.getElementById("rv-list");
+  if (!el) return;
+  if (!REVIEWS[rid]) {
+    try {
+      const snap = await getDocs(query(collection(db, "reviews"), where("rid", "==", rid)));
+      REVIEWS[rid] = snap.docs.map((d) => d.data()).filter((x) => x.text).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)).slice(0, 8);
+    } catch (_) { REVIEWS[rid] = []; }
+  }
+  const box = document.getElementById("rv-list");
+  if (!box) return;
+  const list = REVIEWS[rid];
+  box.innerHTML = list.length ? `<h2 class="cat-title">💬 Customers emantunnaru</h2>` + list.map((r) => `
+    <div class="rv"><span class="rv-st">${"★".repeat(Number(r.stars))}<span class="rv-off">${"★".repeat(5 - Number(r.stars))}</span></span>
+    <p style="margin:2px 0 0">"${esc(r.text)}"</p><small class="muted">— ${esc(r.name || "Customer")}</small></div>`).join("") : "";
 }
 
 // ---------------------------------------------------------------------
@@ -1627,7 +1870,10 @@ function renderOrders(el) {
           </a>
           <div class="row" style="justify-content:space-between;margin-top:6px">
             <span class="price">${rupees(o.total)}</span>
-            ${active ? "" : `<button class="btn btn-ghost btn-sm" type="button" data-reorder="${esc(o.id)}">🔁 Reorder</button>`}
+            <span class="row" style="gap:6px">
+              ${o.status === "delivered" && !S.myReviews[o.id] ? `<a class="btn btn-primary btn-sm" href="#/order/${esc(o.id)}">⭐ Rate</a>` : ""}
+              ${active ? "" : `<button class="btn btn-ghost btn-sm" type="button" data-reorder="${esc(o.id)}">🔁 Reorder</button>`}
+            </span>
           </div>
         </div>`;
       }).join("")}
@@ -1695,6 +1941,8 @@ function renderProfile(el) {
       <button class="btn btn-primary btn-block" type="submit">Save details</button>
       <p id="pf-err" class="err" role="alert"></p>
     </form>
+
+    ${referHTML()}
 
     <section class="card stack rise d2">
       <h2 class="h3">❤️ Favourites</h2>
@@ -1813,7 +2061,8 @@ function renderProfile(el) {
     if (!hasPw && !isValidIndianMobile(ph)) return err("Sariaina 10-digit mobile number ivvandi.");
     if (alt && !isValidIndianMobile(alt)) return err("Alternate phone 10 digits undali.");
     if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) return err("Email sariga ledhu.");
-    const extra = { name, altPhone: alt ? "+91" + alt : "", email: mail, dob: $("pf-dob").value || "", foodPref: $("pf-food").value };
+    const dob = $("pf-dob").value || "";
+    const extra = { name, altPhone: alt ? "+91" + alt : "", email: mail, dob, bday: dob ? dob.slice(5) : "", foodPref: $("pf-food").value };
     if (!hasPw) extra.phone = "+91" + ph;
     if (extra.foodPref === "veg") S.vegOnly = true;
     saveProfile(extra, "Details saved ✓");
@@ -1879,6 +2128,9 @@ function renderProfile(el) {
   });
 
   $("pf-out").addEventListener("click", () => signOut(auth));
+  const rfa = $("rf-add");
+  if (rfa) rfa.addEventListener("click", addFriendCode);
+  if (!p.refCode && custPhone()) ensureRefCode();
 
   $("pf-del").addEventListener("click", async () => {
     if (!window.confirm("Mee KNGR Foods account, saved addresses, favourites anni delete avuthayi. Idhi malli raadhu. Delete cheyala?")) return;

@@ -5,7 +5,7 @@
 import { startApp } from "./auth.js";
 import { db } from "./firebase.js";
 import {
-  collection, doc, updateDoc, onSnapshot, query, where, serverTimestamp
+  collection, doc, getDocs, updateDoc, onSnapshot, query, where, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { esc, topbarHTML, toast, rupees, to12h, minutesOf, hhmm, dayLabel, dateKey } from "./ui.js";
 
@@ -18,7 +18,8 @@ const TABS = [
   ["ready", "Ready", ["ready", "picked_up"]],
   ["pickups", "🛵 Pickups", ["placed", "accepted", "cooking", "ready"]],
   ["done", "Ivvala done", ["delivered", "rejected", "cancelled"]],
-  ["menu", "Menu stock", []]
+  ["menu", "Menu stock", []],
+  ["reviews", "⭐ Reviews", []]
 ];
 
 let me = null;
@@ -243,6 +244,7 @@ function paintBoard() {
   }).join("");
 
   if (tab === "menu") return paintMenu(board);
+  if (tab === "reviews") return paintReviews(board);
   if (tab === "pickups") return paintPickups(board, inTab("pickups"));
   const shown = inTab(tab);
   if (tab === "done") shown.reverse();
@@ -336,6 +338,33 @@ function paintMenu(board) {
           <span class="muted" style="margin:0">${rupees(m.price)}${m.category ? " · " + esc(m.category) : ""}</span></div>
         <button class="btn ${m.available === false ? "btn-danger" : "btn-ok"} btn-sm" type="button" data-stock="${esc(m.id)}" aria-pressed="${m.available !== false}">${m.available === false ? "✕ Sold out" : "✓ Available"}</button>
       </div>`).join("")}
+    </div>
+  </div>`;
+}
+
+// R5: customers ichina ratings
+let reviews = null;
+async function paintReviews(board) {
+  if (!reviews) {
+    board.innerHTML = `<div class="skeleton" style="height:80px;grid-column:1/-1"></div>`;
+    try {
+      const snap = await getDocs(query(collection(db, "reviews"), where("rid", "==", rid)));
+      reviews = snap.docs.map((d) => d.data()).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+    } catch (_) { reviews = []; }
+    if (tab !== "reviews") return;
+  }
+  const n = Number(rest && rest.ratingCount || 0);
+  const avg = n ? (Number(rest.ratingSum || 0) / n).toFixed(1) : "—";
+  board.innerHTML = `
+  <div class="card" style="grid-column:1/-1">
+    <h2 class="h3">⭐ ${avg} <span class="muted">(${n} ratings)</span></h2>
+    <p class="muted" style="margin:0 0 8px">Customers ichina ratings. Takkuva stars vasthe food / packing improve cheyandi.</p>
+    <div class="stack" style="gap:8px">
+      ${reviews.length ? reviews.slice(0, 50).map((r) => `
+        <div class="rv ${Number(r.stars) <= 2 ? "bad" : ""}">
+          <span class="rv-st">${"★".repeat(Number(r.stars))}<span class="rv-off">${"★".repeat(5 - Number(r.stars))}</span></span> · #${esc(r.orderNo || "")} · ${esc(r.name || "")}
+          ${r.text ? `<p style="margin:2px 0 0">"${esc(r.text)}"</p>` : ""}
+        </div>`).join("") : `<p class="muted">Inka ratings levu.</p>`}
     </div>
   </div>`;
 }
